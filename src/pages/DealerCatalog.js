@@ -302,12 +302,12 @@ export default function DealerCatalog({ routeCategory }) {
   const [filterYearMax, setFilterYearMax] = useState('')
   const isWatchesView = lockedCategory === 'Watches' || (!lockedCategory && routeCategory !== 'Bags' && routeCategory !== 'Jewellery')
   const [sortBy, setSortBy] = useState(
-    lockedCategory === 'Jewellery' ? 'price_desc' :
+    lockedCategory === 'Jewellery' ? 'date_desc' :
     isWatchesView && urlSort === 'newest' ? 'date_desc' : ''
   )
   // Reset sort to the correct default whenever the category changes (e.g. navigating catalog → jewellery)
   useEffect(() => {
-    setSortBy(lockedCategory === 'Jewellery' ? 'price_desc' : '')
+    setSortBy(lockedCategory === 'Jewellery' ? 'date_desc' : '')
   }, [lockedCategory])
 
   // When URL gains ?sort=newest (SPA navigation / shared link), apply it to state
