@@ -17,6 +17,7 @@ import JewellerySupplierDashboard from './pages/JewellerySupplierDashboard'
 import PreviewCatalog from './pages/PreviewCatalog'
 import PreviewDetail from './pages/PreviewDetail'
 import WantToBuyPage from './pages/WantToBuyPage'
+import Landing from './pages/Landing'
 
 function authErrorFromHash() {
   // Supabase puts auth errors in the URL hash, e.g.:
@@ -58,6 +59,7 @@ export default function App() {
       <CurrencyProvider>
       <BrowserRouter>
         <Routes>
+          <Route path="/landing" element={<Landing />} />
           <Route path="/preview/:token" element={<PreviewCatalog />} />
           <Route path="/preview/:token/detail" element={<PreviewDetail />} />
           <Route path="/login" element={<Login />} />
