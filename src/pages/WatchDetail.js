@@ -4,10 +4,31 @@ import { useNav } from '../hooks/useNav'
 import { supabase } from '../lib/supabase'
 import { idFromSlug } from '../lib/slug'
 import { useAuth } from '../context/AuthContext'
+import { applyB2CMarkup } from '../lib/b2cPricing'
 import { useExchangeRate } from '../hooks/useExchangeRate'
 import { useCurrency } from '../context/CurrencyContext'
 import Topbar from '../components/Topbar'
 import Footer from '../components/Footer'
+
+function toJpegBlob(file) {
+  return new Promise((resolve) => {
+    const img = new Image()
+    const url = URL.createObjectURL(file)
+    img.onload = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = img.naturalWidth
+      canvas.height = img.naturalHeight
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.drawImage(img, 0, 0)
+      URL.revokeObjectURL(url)
+      canvas.toBlob(blob => resolve(blob || file), 'image/jpeg', 0.9)
+    }
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(file) }
+    img.src = url
+  })
+}
 
 const WHATSAPP_NUMBERS = {
   Watches: '18488639660',
@@ -114,6 +135,7 @@ export default function WatchDetail() {
         price_usd: data.price_usd || '',
         price_eur: data.price_eur || '',
         cost_eur: data.cost_eur || '',
+        cost_cny: data.cost_cny || '',
         vendor: data.vendor || '',
         notes: data.notes || '',
         metal_type: data.metal_type || '',
@@ -144,6 +166,7 @@ export default function WatchDetail() {
         price_usd: preorder.price_usd || '',
         price_eur: preorder.price_eur || '',
         cost_eur: preorder.cost_eur || '',
+        cost_cny: preorder.cost_cny || '',
         vendor: preorder.vendor || '',
         notes: preorder.notes || '',
         metal_type: preorder.metal_type || '',
@@ -194,6 +217,7 @@ export default function WatchDetail() {
       price_usd: editForm.price_eur && rate ? Math.round(Number(editForm.price_eur) * rate) : editForm.price_usd ? Number(editForm.price_usd) : null,
       price_eur: editForm.price_eur ? Number(editForm.price_eur) : null,
       cost_eur: editForm.cost_eur ? Number(editForm.cost_eur) : null,
+      cost_cny: editForm.cost_cny ? Number(editForm.cost_cny) : null,
       vendor: editForm.vendor || null,
       notes: editForm.notes || null,
       scope_of_delivery: editForm.scope_of_delivery || null,
@@ -201,7 +225,28 @@ export default function WatchDetail() {
       subcategory: editForm.category === 'Jewellery' && editForm.subcategory ? editForm.subcategory : null,
       item_size: editForm.category === 'Jewellery' && editForm.item_size && editForm.subcategory !== 'Necklaces' ? editForm.item_size : null,
     }).eq('id', watch.id)
-    if (!error) { await fetchWatch(); setEditing(false); setMsg('Updated successfully.') }
+    if (!error) {
+      // Update watch fields in place — calling fetchWatch() would re-sort images from DB
+      // and undo any reordering the user did before hitting Save.
+      setWatch(prev => ({
+        ...prev,
+        category: editForm.category || 'Watches',
+        brand: editForm.brand,
+        model: editForm.model,
+        reference: editForm.reference || null,
+        condition: editForm.condition,
+        price_eur: editForm.price_eur ? Number(editForm.price_eur) : null,
+        cost_eur: editForm.cost_eur ? Number(editForm.cost_eur) : null,
+        vendor: editForm.vendor || null,
+        notes: editForm.notes || null,
+        scope_of_delivery: editForm.scope_of_delivery || null,
+        metal_type: editForm.metal_type || null,
+        subcategory: editForm.subcategory || null,
+        item_size: editForm.item_size || null,
+      }))
+      setEditing(false)
+      setMsg('Updated successfully.')
+    }
     setSaving(false)
   }
 
@@ -220,6 +265,11 @@ export default function WatchDetail() {
     goBack()
   }
 
+  async function handleSetMain(targetIndex) {
+    if (targetIndex === 0) return
+    await handleReorderImages(targetIndex, 0)
+  }
+
   async function handleReorderImages(fromIndex, toIndex) {
     if (fromIndex === toIndex) return
     const reordered = [...images]
@@ -228,9 +278,17 @@ export default function WatchDetail() {
     setImages(reordered)
     setActiveImg(toIndex)
     const imgTable = isPreorder ? 'preorder_images' : 'product_images'
+    // Two-pass update to avoid UNIQUE(product_id, position) conflicts during reorder:
+    // Pass 1 — shift to large temp positions so no two rows share a real position
     await Promise.all(reordered.map((img, i) =>
+      supabase.from(imgTable).update({ position: 10000 + i }).eq('id', img.id)
+    ))
+    // Pass 2 — set the actual positions
+    const results = await Promise.all(reordered.map((img, i) =>
       supabase.from(imgTable).update({ position: i }).eq('id', img.id)
     ))
+    const failed = results.find(r => r.error)
+    if (failed) setMsg('⚠️ Position not saved: ' + failed.error.message)
   }
 
   async function handleDeleteImage(img) {
@@ -238,8 +296,8 @@ export default function WatchDetail() {
     if (path) await supabase.storage.from('watch-images').remove([decodeURIComponent(path)])
     const imgTable = isPreorder ? 'preorder_images' : 'product_images'
     await supabase.from(imgTable).delete().eq('id', img.id)
-    // Renumber remaining positions to close the gap and ensure position 0 always exists
-    const remaining = images.filter(i => i.id !== img.id).sort((a, b) => a.position - b.position)
+    // Keep the current visual order (images array is already correctly ordered after any reorder)
+    const remaining = images.filter(i => i.id !== img.id)
     await Promise.all(remaining.map((r, idx) =>
       supabase.from(imgTable).update({ position: idx }).eq('id', r.id)
     ))
@@ -252,21 +310,28 @@ export default function WatchDetail() {
     if (!files.length) return
     setUploadingImg(true)
     setMsg('')
-    const maxPos = images.length > 0 ? Math.max(...images.map(img => img.position)) + 1 : 0
+    const imgTable = isPreorder ? 'preorder_images' : 'product_images'
+    const fkCol = isPreorder ? 'preorder_id' : 'product_id'
     let uploaded = 0
+    const newIds = []
     for (let i = 0; i < files.length; i++) {
       const file = files[i]
-      const ext = file.name.split('.').pop()
-      const path = `${watch.id}/${Date.now()}_${i}.${ext}`
-      const { error: upErr } = await supabase.storage.from('watch-images').upload(path, file)
+      const jpegBlob = await toJpegBlob(file)
+      const path = `${watch.id}/${Date.now()}_${i}.jpg`
+      const { error: upErr } = await supabase.storage.from('watch-images').upload(path, jpegBlob, { contentType: 'image/jpeg' })
       if (upErr) { setMsg(`Upload failed: ${upErr.message}`); continue }
       const { data: { publicUrl } } = supabase.storage.from('watch-images').getPublicUrl(path)
-      const imgTable = isPreorder ? 'preorder_images' : 'product_images'
-      const imgRecord = isPreorder ? { preorder_id: watch.id, url: publicUrl, position: maxPos + i } : { product_id: watch.id, url: publicUrl, position: maxPos + i }
-      const { error: dbErr } = await supabase.from(imgTable).insert(imgRecord)
+      // Insert at temp position — renumber everything after the loop
+      const { data: row, error: dbErr } = await supabase.from(imgTable).insert({ [fkCol]: watch.id, url: publicUrl, position: 99999 + uploaded }).select('id').single()
       if (dbErr) { setMsg(`Save failed: ${dbErr.message}`); continue }
+      newIds.push(row.id)
       uploaded++
     }
+    // Renumber all images (existing in current order, then new ones appended),
+    // so positions are always 0,1,2… with no gaps regardless of prior state.
+    const allIds = [...images.map(img => img.id), ...newIds]
+    await Promise.all(allIds.map((id, i) => supabase.from(imgTable).update({ position: 10000 + i }).eq('id', id)))
+    await Promise.all(allIds.map((id, i) => supabase.from(imgTable).update({ position: i }).eq('id', id)))
     setUploadingImg(false)
     if (uploaded > 0) setMsg('')
     await fetchWatch()
@@ -316,9 +381,9 @@ export default function WatchDetail() {
   }
 
   function handleWhatsApp() {
-    const price = currency === 'EUR' && watch.price_eur
-      ? `€${Number(watch.price_eur).toLocaleString()}`
-      : watch.price_usd ? `$${Number(watch.price_usd).toLocaleString()}` : ''
+    const price = currency === 'EUR' && displayEur
+      ? `€${displayEur.toLocaleString()}`
+      : (!isB2C && watch.price_usd) ? `$${Number(watch.price_usd).toLocaleString()}` : (displayEur && rate ? `$${Math.round(displayEur * rate).toLocaleString()}` : '')
     const text = `Hi, I'm interested in this item from Brandville Vault:\n\n${watch.brand} ${watch.model}${watch.reference ? ` (${watch.reference})` : ''}\n${price}\n\n${window.location.href}`
     const waNumber = WHATSAPP_NUMBERS[watch.category] || WHATSAPP_NUMBERS.Watches
     window.open(`https://wa.me/${waNumber}?text=${encodeURIComponent(text)}`, '_blank')
@@ -327,17 +392,28 @@ export default function WatchDetail() {
   if (loading) return <div className="loading-page"><div className="spinner" /></div>
   if (!watch) return <div className="page"><div className="empty-state">Item not found</div></div>
 
-  const priceMain = currency === 'USD'
-    ? (watch.price_eur && rate
-        ? `$${Math.round(Number(watch.price_eur) * rate).toLocaleString()}`
-        : watch.price_usd ? `$${Number(watch.price_usd).toLocaleString()}` : '—')
-    : (watch.price_eur ? `€${Number(watch.price_eur).toLocaleString()}` : '—')
+  const isB2C = profile?.role === 'b2c'
+  const displayEur = isB2C
+    ? applyB2CMarkup(watch.price_eur, { category: watch.category, costEur: watch.cost_eur, b2cPriceEur: watch.b2c_price_eur })
+    : (watch.price_eur ? Number(watch.price_eur) : null)
 
-  const priceSecondary = currency === 'USD' && watch.price_eur
-    ? `€${Number(watch.price_eur).toLocaleString()} EUR`
-    : currency === 'EUR' && watch.price_eur && rate
-      ? `$${Math.round(Number(watch.price_eur) * rate).toLocaleString()} USD`
+  const priceMain = currency === 'USD'
+    ? (displayEur && rate
+        ? `$${Math.round(displayEur * rate).toLocaleString()}`
+        : (!isB2C && watch.price_usd) ? `$${Number(watch.price_usd).toLocaleString()}` : '—')
+    : (displayEur ? `€${displayEur.toLocaleString()}` : '—')
+
+  const priceSecondary = currency === 'USD' && displayEur
+    ? `€${displayEur.toLocaleString()} EUR`
+    : currency === 'EUR' && displayEur && rate
+      ? `$${Math.round(displayEur * rate).toLocaleString()} USD`
       : null
+
+  const b2bEur = Number(watch.b2b_price_eur) > 0 ? Number(watch.b2b_price_eur) : null
+  const b2bUsd = b2bEur && rate ? `$${Math.round(b2bEur * rate).toLocaleString()}` : null
+  const b2bEurStr = b2bEur ? `€${b2bEur.toLocaleString()}` : null
+  const b2bMain = currency === 'USD' && b2bUsd ? b2bUsd : b2bEurStr
+  const b2bSecondary = currency === 'USD' ? (b2bUsd ? b2bEurStr : null) : b2bUsd
 
   const canEdit = profile?.role === 'admin' || profile?.role === 'agent'
 
@@ -395,27 +471,43 @@ export default function WatchDetail() {
             )}
           </div>
 
-          {/* Thumbnails — always show strip when editing so + button is always available */}
-          {(images.length > 1 || editing) && images.length > 0 && (
+          {/* Thumbnails — show strip whenever there are images, or when editing (for + button) */}
+          {images.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
               {images.map((img, i) => (
                 <div
                   key={img.url}
                   draggable={editing}
-                  onDragStart={() => setDragIndex(i)}
-                  onDragOver={e => e.preventDefault()}
-                  onDrop={() => { handleReorderImages(dragIndex, i); setDragIndex(null) }}
+                  onDragStart={e => { if (!editing) { e.preventDefault(); return; } setDragIndex(i) }}
+                  onDragOver={e => { if (editing) e.preventDefault() }}
+                  onDrop={() => { if (editing) { handleReorderImages(dragIndex, i); setDragIndex(null) } }}
                   onDragEnd={() => setDragIndex(null)}
                   style={{ position: 'relative', opacity: dragIndex === i ? 0.4 : 1, cursor: editing ? 'grab' : 'pointer' }}
                 >
                   <img
                     src={img.url}
                     alt=""
-                    onClick={() => !editing && setActiveImg(i)}
-                    style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 10, border: i === activeImg ? '2px solid var(--gold)' : '2px solid transparent', outline: i === activeImg ? 'none' : '1px solid var(--border)', pointerEvents: editing ? 'none' : 'auto', transition: 'border-color 0.15s' }}
+                    draggable={false}
+                    onClick={() => setActiveImg(i)}
+                    style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 10, border: i === 0 ? '2px solid #b8965a' : i === activeImg ? '2px solid var(--gold)' : '2px solid transparent', outline: i === activeImg ? 'none' : '1px solid var(--border)', pointerEvents: 'auto', cursor: 'pointer', transition: 'border-color 0.15s' }}
                   />
+                  {i === 0 && (
+                    <div style={{ position: 'absolute', bottom: editing ? 28 : 4, left: 0, right: 0, textAlign: 'center', pointerEvents: 'none' }}>
+                      <span style={{ background: '#b8965a', color: '#fff', fontSize: 9, fontWeight: 700, padding: '2px 6px', borderRadius: 4, letterSpacing: '0.05em' }}>MAIN</span>
+                    </div>
+                  )}
                   {editing && (
                     <button onClick={() => handleDeleteImage(img)} style={{ position: 'absolute', top: -6, right: -6, width: 18, height: 18, borderRadius: '50%', background: '#e00', color: '#fff', border: 'none', fontSize: 11, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
+                  )}
+                  {editing && (
+                    <div style={{ display: 'flex', justifyContent: 'center', gap: 2, marginTop: 3 }}>
+                      <button onClick={() => i > 0 && handleReorderImages(i, i - 1)} disabled={i === 0} style={{ width: 24, height: 20, fontSize: 12, border: '1px solid var(--border)', borderRadius: 4, background: 'var(--surface)', cursor: i === 0 ? 'default' : 'pointer', opacity: i === 0 ? 0.3 : 1 }}>←</button>
+                      {canEdit && i !== 0 && (
+                        <button onClick={() => handleSetMain(i)} title="Set as main" style={{ width: 22, height: 20, fontSize: 11, border: '1px solid #b8965a', borderRadius: 4, background: 'var(--surface)', color: '#b8965a', cursor: 'pointer', lineHeight: 1 }}>★</button>
+                      )}
+                      {i === 0 && <div style={{ width: 22 }} />}
+                      <button onClick={() => i < images.length - 1 && handleReorderImages(i, i + 1)} disabled={i === images.length - 1} style={{ width: 24, height: 20, fontSize: 12, border: '1px solid var(--border)', borderRadius: 4, background: 'var(--surface)', cursor: i === images.length - 1 ? 'default' : 'pointer', opacity: i === images.length - 1 ? 0.3 : 1 }}>→</button>
+                    </div>
                   )}
                 </div>
               ))}
@@ -500,6 +592,7 @@ export default function WatchDetail() {
               <div className="form-2col">
                 <div className="form-row"><label>Selling Price EUR</label><input type="number" value={editForm.price_eur} onChange={e => setEditForm(f => ({ ...f, price_eur: e.target.value }))} /></div>
                 <div className="form-row"><label>Cost Price EUR</label><input type="number" value={editForm.cost_eur} onChange={e => setEditForm(f => ({ ...f, cost_eur: e.target.value }))} placeholder="Internal only" /></div>
+                <div className="form-row"><label>Cost Price CNY ¥</label><input type="number" value={editForm.cost_cny} onChange={e => setEditForm(f => ({ ...f, cost_cny: e.target.value }))} placeholder="Internal only" /></div>
               </div>
               <div className="form-row"><label>Vendor</label><input value={editForm.vendor} onChange={e => setEditForm(f => ({ ...f, vendor: e.target.value }))} placeholder="Internal only" /></div>
               <div className="form-row"><label>Notes</label><textarea rows={2} value={editForm.notes} onChange={e => setEditForm(f => ({ ...f, notes: e.target.value }))} /></div>
@@ -524,19 +617,34 @@ export default function WatchDetail() {
               </div>
 
               {/* Status */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 24, paddingBottom: 24, borderBottom: '1px solid var(--border-light)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: watch.ready_to_ship ? 8 : 24, paddingBottom: watch.ready_to_ship ? 0 : 24, borderBottom: watch.ready_to_ship ? 'none' : '1px solid var(--border-light)' }}>
                 <div style={{ width: 8, height: 8, borderRadius: '50%', background: watch.status === 'available' ? '#16a34a' : watch.status === 'reserved' ? '#d97706' : '#dc2626', flexShrink: 0 }} />
                 <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.1em', color: watch.status === 'available' ? '#16a34a' : watch.status === 'reserved' ? '#d97706' : '#dc2626' }}>{watch.status}</span>
               </div>
+              {watch.ready_to_ship && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 24, paddingBottom: 24, borderBottom: '1px solid var(--border-light)' }}>
+                  <span style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', background: 'rgba(15,118,110,0.12)', color: '#0f766e', padding: '3px 10px', borderRadius: 20 }}>Ready to ship</span>
+                </div>
+              )}
 
               {/* Price */}
               <div style={{ marginBottom: 24, paddingBottom: 24, borderBottom: '1px solid var(--border-light)' }}>
-                <div className="detail-price">{priceMain}</div>
-                {priceSecondary && <div className="detail-price-secondary">≈ {priceSecondary}</div>}
-                {canEdit && (watch.cost_eur || watch.vendor) && (
+                {!isB2C && b2bMain ? (
+                  <>
+                    <div className="detail-price">{b2bMain}</div>
+                    {b2bSecondary && <div className="detail-price-secondary">≈ {b2bSecondary} {currency === 'USD' ? 'EUR' : 'USD'}</div>}
+                  </>
+                ) : (
+                  <>
+                    <div className="detail-price">{priceMain}</div>
+                    {priceSecondary && <div className="detail-price-secondary">≈ {priceSecondary}</div>}
+                  </>
+                )}
+                {canEdit && (watch.cost_eur || watch.cost_cny || watch.vendor) && (
                   <div style={{ fontSize: 12, color: 'var(--gold)', marginTop: 8, fontWeight: 500 }}>
                     {watch.cost_eur && <>Cost: €{Number(watch.cost_eur).toLocaleString()}</>}
-                    {watch.cost_eur && watch.vendor && '  ·  '}
+                    {watch.cost_cny && <> · ¥{Number(watch.cost_cny).toLocaleString()} CNY</>}
+                    {(watch.cost_eur || watch.cost_cny) && watch.vendor && '  ·  '}
                     {watch.vendor && <>Vendor: {watch.vendor}</>}
                   </div>
                 )}
@@ -545,6 +653,7 @@ export default function WatchDetail() {
               {/* Specs */}
               {(() => {
                 const isBags = watch.category === 'Bags'
+                const isInternal = profile?.role === 'admin' || profile?.role === 'agent' || profile?.role === 'jewellery_agent'
                 let displayGender = null, displayColor = null, displayNotes = watch.notes || null
                 if (watch.notes) {
                   const remaining = []
@@ -554,6 +663,11 @@ export default function WatchDetail() {
                     else remaining.push(part)
                   }
                   displayNotes = remaining.join(' | ') || null
+                }
+                // Suppress Zoho auto-generated descriptions for dealers/b2c only —
+                // admin/agents see raw notes. Pattern: "12345 - Brand - Reference..."
+                if (!isInternal && displayNotes && /^\d+\s*-\s*\S/.test(displayNotes.trim())) {
+                  displayNotes = null
                 }
                 return (
                   <div className="detail-meta" style={{ marginBottom: 24 }}>
@@ -565,6 +679,19 @@ export default function WatchDetail() {
                       <div className="detail-meta-row">
                         <span className="detail-meta-key"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>Scope of delivery</span>
                         <span>{watch.scope_of_delivery}</span>
+                      </div>
+                    )}
+                    {watch.jewellery_comes_with && (
+                      <div className="detail-meta-row">
+                        <span className="detail-meta-key"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>Comes with</span>
+                        <span>{watch.jewellery_comes_with}</span>
+                      </div>
+                    )}
+                    {/* Extras (Covers, Purchase Invoice): everyone sees them when set to Visible in Odoo, otherwise only admins and agents */}
+                    {watch.jewellery_extras && (watch.jewellery_extras_visible || isInternal) && (
+                      <div className="detail-meta-row">
+                        <span className="detail-meta-key"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14"/></svg>{watch.jewellery_extras_visible ? 'Extras' : 'Extras (internal)'}</span>
+                        <span>{watch.jewellery_extras}</span>
                       </div>
                     )}
                     {watch.subcategory && !isBags && (

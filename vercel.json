@@ -26,15 +26,23 @@
       "schedule": "*/10 * * * *"
     },
     {
+      "path": "/api/cron-zoho-images-missing?limit=10",
+      "schedule": "*/10 * * * *"
+    },
+    {
       "path": "/api/cron-exchange-rate",
       "schedule": "0 7 * * *"
+    },
+    {
+      "path": "/api/cron-sync-health",
+      "schedule": "0 6 * * *"
     }
   ],
   "functions": {
     "api/zoho-sync.js": { "maxDuration": 300 },
     "api/zoho-images.js": { "maxDuration": 300 },
     "api/odoo-sync.js": { "maxDuration": 60 },
-    "api/odoo-bags-sync.js": { "maxDuration": 60 },
+    "api/odoo-bags-sync.js": { "maxDuration": 300 },
     "api/cron-zoho-sync.js": { "maxDuration": 300 },
     "api/cron-odoo-status.js": { "maxDuration": 60 },
     "api/cron-odoo-bags-sync.js": { "maxDuration": 60 },
@@ -42,7 +50,12 @@
     "api/zoho-webhook.js": { "maxDuration": 300 },
     "api/zoho-status.js": { "maxDuration": 120 },
     "api/odoo-bags-debug.js": { "maxDuration": 60 },
+    "api/zoho-debug.js": { "maxDuration": 60 },
+    "api/zoho-create-draft.js": { "maxDuration": 30 },
     "api/odoo-bags-sync-missing.js": { "maxDuration": 300 },
-    "api/odoo-jewellery-sync-missing.js": { "maxDuration": 300 }
+    "api/odoo-jewellery-sync-missing.js": { "maxDuration": 300 },
+    "api/cron-zoho-images-missing.js": { "maxDuration": 60 },
+    "api/inventory.js": { "maxDuration": 30 },
+    "api/cron-sync-health.js": { "maxDuration": 120 }
   }
 }

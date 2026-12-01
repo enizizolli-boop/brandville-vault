@@ -6,6 +6,7 @@ import { supabase } from '../lib/supabase'
 import { useCurrency } from '../context/CurrencyContext'
 import { useExchangeRate } from '../hooks/useExchangeRate'
 import { useAuth } from '../context/AuthContext'
+import { applyB2CMarkup } from '../lib/b2cPricing'
 import Topbar from '../components/Topbar'
 import Footer from '../components/Footer'
 
@@ -16,24 +17,51 @@ const WATCH_BRANDS = [
   'Richard Mille','Rolex','TAG Heuer','Tudor','Ulysse Nardin','Vacheron Constantin','Zenith'
 ]
 const JEWELLERY_BRANDS = [
-  'Bulgari','Cartier','Chanel','Chopard','De Beers','Dior','Graff','Harry Winston',
-  'Hermès','Mikimoto','Other','Piaget','Tiffany & Co','Van Cleef & Arpels'
+  'Bulgari','Cartier','Chanel','Chopard','De Beers','Dior','Fred','Graff','Harry Winston',
+  'Hermès','Louis Vuitton','Messika','Mikimoto','Other','Piaget','Qeelin','Tasaki','Tiffany & Co','Van Cleef & Arpels'
 ]
 const BAG_BRANDS = [
-  'Balenciaga','Bottega Veneta','Celine','Chanel','Dior','Fendi','Gucci',
-  'Hermès','Loewe','Louis Vuitton','Other','Prada','Saint Laurent'
+  'Balenciaga','Bottega Veneta','Bulgari','Celine','Chanel','Dior','Fendi','Goyard','Gucci',
+  'Hermès','Jacquemus','Loewe','Louis Vuitton','Other','Prada','Saint Laurent'
 ]
 const SHOES_BRANDS = [
   'Chanel','Christian Louboutin','Dior','Gucci','Hermès','Louis Vuitton',
   'Manolo Blahnik','Other','Prada','Saint Laurent','Valentino'
 ]
 const ACCESSORIES_BRANDS = [
-  'Bottega Veneta','Burberry','Cartier','Celine','Chanel','Dior','Fendi',
+  'Bottega Veneta','Bulgari','Burberry','Cartier','Celine','Chanel','Chloé','Dior','Dsquared','Fendi',
   'Gucci','Hermès','Louis Vuitton','Other','Prada','Saint Laurent'
 ]
+// Filter option -> every brand spelling stored on products (Odoo names are copied as-is, e.g. "BVLGARI/Bulgari", "CHANEL").
+const BRAND_ALIASES = {
+  'A. Lange & Söhne': ['A. Lange & Sohne'],
+  'Bulgari': ['BVLGARI/Bulgari', 'BVLGARI', 'Bvlgari'],
+  'Chanel': ['CHANEL'],
+  'Chloé': ['Chloe'],
+  'Dior': ['Christian Dior', 'DIOR'],
+  'Hermès': ['Hermes', 'HERMES'],
+  'Saint Laurent': ['Yves Saint Laurent', 'YSL'],
+  'Tiffany & Co': ['Tiffany', 'Tiffany & Co.'],
+}
+const brandValues = b => [b, ...(BRAND_ALIASES[b] || [])]
 const ALL_BRANDS = [...new Set([...WATCH_BRANDS,...JEWELLERY_BRANDS,...BAG_BRANDS,...SHOES_BRANDS,...ACCESSORIES_BRANDS])].sort()
 
 const BAGS_CATEGORIES = ['Bags', 'Accessories', 'Shoes']
+
+function brandOptionsFor(lockedCategory) {
+  return lockedCategory === 'Watches' ? WATCH_BRANDS :
+    lockedCategory === 'Jewellery' ? JEWELLERY_BRANDS :
+    lockedCategory === 'Bags' ? [...new Set([...BAG_BRANDS,...SHOES_BRANDS,...ACCESSORIES_BRANDS])].sort() :
+    ALL_BRANDS
+}
+
+// Adds the brand filter to a products/preorders query. "Other" = every brand without its own option in this list.
+function applyBrandFilter(query, brand, lockedCategory) {
+  if (!brand) return query
+  if (brand !== 'Other') return query.in('brand', brandValues(brand))
+  const known = brandOptionsFor(lockedCategory).filter(b => b !== 'Other').flatMap(brandValues)
+  return query.not('brand', 'in', `(${known.map(v => `"${v.replace(/"/g, '\\"')}"`).join(',')})`)
+}
 const WA_NUMBERS = { Watches: '18488639660', Bags: '18254757069', Jewellery: '17325061373' }
 const WA_SVG = (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
@@ -75,13 +103,23 @@ function cleanRef(ref) {
   return ref
 }
 
-function fmtPrice(watch, currency, rate) {
+// Dealer-side EUR price: Odoo B2B price when set, otherwise the normal price_eur.
+function dealerPriceEur(w) {
+  const b2b = Number(w.b2b_price_eur)
+  if (b2b > 0) return b2b
+  return w.price_eur ? Number(w.price_eur) : null
+}
+
+function fmtPrice(watch, currency, rate, isB2C) {
+  const baseEur = watch.price_eur || watch.cost_eur
+    ? (isB2C ? applyB2CMarkup(watch.price_eur, { category: watch.category, costEur: watch.cost_eur, b2cPriceEur: watch.b2c_price_eur }) : dealerPriceEur(watch))
+    : null
   if (currency === 'USD') {
-    if (watch.price_eur && rate) return '$' + Math.round(Number(watch.price_eur) * rate).toLocaleString()
-    if (watch.price_usd) return '$' + Number(watch.price_usd).toLocaleString()
+    if (baseEur && rate) return '$' + Math.round(baseEur * rate).toLocaleString()
+    if (!isB2C && watch.price_usd) return '$' + Number(watch.price_usd).toLocaleString()
     return '—'
   }
-  if (watch.price_eur) return '€' + Number(watch.price_eur).toLocaleString()
+  if (baseEur) return '€' + baseEur.toLocaleString()
   return '—'
 }
 
@@ -154,7 +192,7 @@ function CardImages({ watch }) {
         if (dx > 40 && idx > 0) setIdx(i => i - 1)
         touchX.current = null
       }}>
-      <img src={imgs[idx].url} alt={watch.model} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+      <img src={imgs[idx].url} alt={watch.model} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
       {imgs.length > 1 && idx > 0 && (
         <button onClick={e => { e.stopPropagation(); setIdx(i => Math.max(i-1,0)) }}
           style={{ position:'absolute',left:4,top:'50%',transform:'translateY(-50%)',background:'rgba(0,0,0,0.35)',border:'none',color:'#fff',width:24,height:24,borderRadius:'50%',fontSize:14,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center' }}>‹</button>
@@ -228,11 +266,13 @@ export default function DealerCatalog({ routeCategory }) {
   const navigate = useNav()
   const location = useLocation()
   const { profile } = useAuth()
+  const isB2C = profile?.role === 'b2c'
   const params = new URLSearchParams(location.search)
   const urlBrand = params.get('brand') || ''
   const urlType = params.get('type') || ''
   const urlCategory = params.get('category') || ''
   const urlAgent = params.get('agent') || ''
+  const urlSort = params.get('sort') || ''
   const lockedCategory = routeCategory || urlCategory
 
   const { currency } = useCurrency()
@@ -240,6 +280,7 @@ export default function DealerCatalog({ routeCategory }) {
 
   const [watches, setWatches] = useState([])
   const [loading, setLoading] = useState(true)
+  const [savedIds, setSavedIds] = useState(new Set())
 
   // Filters
   const [filterBrand, setFilterBrand] = useState(urlBrand)
@@ -259,8 +300,37 @@ export default function DealerCatalog({ routeCategory }) {
   const [filterPriceMax, setFilterPriceMax] = useState(150000)
   const [filterYearMin, setFilterYearMin] = useState('')
   const [filterYearMax, setFilterYearMax] = useState('')
-  const [sortBy, setSortBy] = useState('')
+  const isWatchesView = lockedCategory === 'Watches' || (!lockedCategory && routeCategory !== 'Bags' && routeCategory !== 'Jewellery')
+  const [sortBy, setSortBy] = useState(
+    lockedCategory === 'Jewellery' ? 'date_desc' :
+    isWatchesView && urlSort === 'newest' ? 'date_desc' : ''
+  )
+  // Reset sort to the correct default whenever the category changes (e.g. navigating catalog → jewellery)
+  useEffect(() => {
+    setSortBy(lockedCategory === 'Jewellery' ? 'date_desc' : '')
+  }, [lockedCategory])
+
+  // When URL gains ?sort=newest (SPA navigation / shared link), apply it to state
+  useEffect(() => {
+    if (!isWatchesView) return
+    const p = new URLSearchParams(location.search)
+    if (p.get('sort') === 'newest') setSortBy('date_desc')
+  }, [location.search]) // only re-run when sort changes
+
+  // Sync sortBy back to URL (with guard to avoid infinite loop)
+  useEffect(() => {
+    if (!isWatchesView) return
+    const current = new URLSearchParams(location.search)
+    const currentParam = current.get('sort') || ''
+    const desiredParam = sortBy === 'date_desc' ? 'newest' : ''
+    if (currentParam === desiredParam) return // already in sync
+    if (desiredParam) current.set('sort', desiredParam)
+    else current.delete('sort')
+    const newSearch = current.toString()
+    navigate(location.pathname + (newSearch ? '?' + newSearch : ''), { replace: true })
+  }, [sortBy]) // only re-run when sort changes
   const [filterSourceType, setFilterSourceType] = useState('')
+  const [filterReadyToShip, setFilterReadyToShip] = useState(false)
 
   // UI state
   const [visibleCount, setVisibleCount] = useState(40)
@@ -285,8 +355,11 @@ export default function DealerCatalog({ routeCategory }) {
 
   const fetchWatches = useCallback(async () => {
     let q = supabase.from('products').select('*, product_images(url, position)').order('created_at', { ascending: false })
-    if (filterBrand) q = q.eq('brand', filterBrand)
-    if (filterStatus) q = q.eq('status', filterStatus)
+    q = applyBrandFilter(q, filterBrand, lockedCategory)
+    // Consignment view: pieces on a Consignment sales order that is not fully invoiced (the sync only flags those). Their status is 'sold'
+    // (reserved by the order), so this view ignores status.
+    if (filterStatus === 'consignment') q = q.eq('is_consignment', true)
+    else if (filterStatus) q = q.eq('status', filterStatus)
     else q = q.neq('status', 'sold')
     if (lockedCategory === 'Bags') {
       if (filterCategory) q = q.eq('category', filterCategory)
@@ -299,9 +372,12 @@ export default function DealerCatalog({ routeCategory }) {
     if (filterMetal) q = q.eq('metal_type', filterMetal)
     if (filterSize) q = q.eq('item_size', filterSize)
 
-    let pq = supabase.from('preorders').select('*, preorder_images(url, position)').order('created_at', { ascending: false })
-    if (filterBrand) pq = pq.eq('brand', filterBrand)
-    if (filterStatus) pq = pq.eq('status', filterStatus)
+    const now = new Date().toISOString()
+    let pq = supabase.from('preorders').select('*').order('created_at', { ascending: false }).limit(500)
+      .or(`expires_at.is.null,expires_at.gte.${now}`)
+    pq = applyBrandFilter(pq, filterBrand, lockedCategory)
+    if (filterStatus === 'consignment') pq = pq.limit(0) // preorders are never consignment
+    else if (filterStatus) pq = pq.eq('status', filterStatus)
     else pq = pq.neq('status', 'sold')
     if (lockedCategory === 'Bags') {
       if (filterCategory) pq = pq.eq('category', filterCategory)
@@ -315,17 +391,64 @@ export default function DealerCatalog({ routeCategory }) {
     if (filterSize) pq = pq.eq('item_size', filterSize)
     if (filterAgent) pq = pq.eq('posted_by', filterAgent)
 
-    const [{ data: products }, { data: preorderData }] = await Promise.all([q, pq])
+    const [{ data: products, error: prodErr }, { data: preorderData, error: preorderErr }] = await Promise.all([q, pq])
+    if (prodErr) console.error('[DealerCatalog] products query error:', prodErr)
+    if (preorderErr) console.error('[DealerCatalog] preorders query error:', preorderErr)
+
+    // Fetch main images for preorders separately (avoids lateral-join timeout).
+    // Batch IDs in groups of 100 to stay within URL length limits.
+    let preordersWithImages = preorderData || []
+    if (preordersWithImages.length > 0) {
+      const ids = preordersWithImages.map(p => p.id)
+      const BATCH = 100
+      const batches = []
+      for (let i = 0; i < ids.length; i += BATCH) {
+        batches.push(
+          supabase.from('preorder_images')
+            .select('preorder_id, url, position')
+            .in('preorder_id', ids.slice(i, i + BATCH))
+            .order('position', { ascending: true })
+        )
+      }
+      const results = await Promise.all(batches)
+      const byPreorder = {}
+      for (const { data } of results) {
+        for (const img of (data || [])) {
+          // Keep only the lowest-position image per preorder (the thumbnail)
+          if (!byPreorder[img.preorder_id]) byPreorder[img.preorder_id] = [img]
+        }
+      }
+      preordersWithImages = preordersWithImages.map(p => ({ ...p, preorder_images: byPreorder[p.id] || [] }))
+    }
+
     const byDate = (a, b) => new Date(b.created_at) - new Date(a.created_at)
     const merged = [
       ...(products || []).sort(byDate),
-      ...(preorderData || []).map(p => ({ ...p, product_images: p.preorder_images || [] })).sort(byDate),
+      ...preordersWithImages.map(p => ({ ...p, product_images: p.preorder_images || [], _isPreorder: true })).sort(byDate),
     ]
     setWatches(merged)
     setLoading(false)
   }, [filterBrand, filterStatus, filterCategory, filterMetal, filterSize, lockedCategory, filterAgent])
 
   useEffect(() => { fetchWatches() }, [fetchWatches])
+
+  useEffect(() => {
+    if (!profile?.id) return
+    supabase.from('saved_items').select('product_id').eq('user_id', profile.id)
+      .then(({ data }) => setSavedIds(new Set((data || []).map(r => r.product_id))))
+  }, [profile?.id])
+
+  async function toggleSave(e, productId) {
+    e.stopPropagation(); e.preventDefault()
+    if (!profile?.id) return
+    if (savedIds.has(productId)) {
+      setSavedIds(prev => { const s = new Set(prev); s.delete(productId); return s })
+      await supabase.from('saved_items').delete().eq('user_id', profile.id).eq('product_id', productId)
+    } else {
+      setSavedIds(prev => new Set([...prev, productId]))
+      await supabase.from('saved_items').insert({ user_id: profile.id, product_id: productId })
+    }
+  }
 
   useEffect(() => {
     setFilterBrand(''); setFilterCond(''); setFilterMetal('')
@@ -359,19 +482,36 @@ export default function DealerCatalog({ routeCategory }) {
       if (filterNewOnly && new Date(w.created_at) < cutoff) return false
       if (filterCond && w.condition !== filterCond) return false
       if (filterJewelleryType && inferJewelleryType(w) !== filterJewelleryType) return false
-      if (filterPriceMin > 1000 && Number(w.price_eur) < filterPriceMin) return false
-      if (filterPriceMax < 150000 && Number(w.price_eur) > filterPriceMax) return false
+      const effectivePrice = isB2C
+        ? (applyB2CMarkup(w.price_eur, { category: w.category, costEur: w.cost_eur, b2cPriceEur: w.b2c_price_eur }) || 0)
+        : (dealerPriceEur(w) || 0)
+      if (filterPriceMin > 1000 && effectivePrice < filterPriceMin) return false
+      if (filterPriceMax < 150000 && effectivePrice > filterPriceMax) return false
       if (filterYearMin && w.year && Number(w.year) < Number(filterYearMin)) return false
       if (filterYearMax && w.year && Number(w.year) > Number(filterYearMax)) return false
       if (filterSourceType === 'express' && !w.zoho_item_id) return false
       if (filterSourceType === 'sourced' && w.zoho_item_id) return false
+      if (filterReadyToShip && !w.ready_to_ship) return false
       if (!search) return true
       const q = search.toLowerCase()
       return w.model?.toLowerCase().includes(q) || w.reference?.toLowerCase().includes(q) || w.brand?.toLowerCase().includes(q)
     })
     .sort((a, b) => {
-      if (sortBy === 'price_asc') return (a.price_eur || 0) - (b.price_eur || 0)
-      if (sortBy === 'price_desc') return (b.price_eur || 0) - (a.price_eur || 0)
+      const aP = isB2C ? (applyB2CMarkup(a.price_eur, { category: a.category, costEur: a.cost_eur, b2cPriceEur: a.b2c_price_eur }) || 0) : (dealerPriceEur(a) || 0)
+      const bP = isB2C ? (applyB2CMarkup(b.price_eur, { category: b.category, costEur: b.cost_eur, b2cPriceEur: b.b2c_price_eur }) || 0) : (dealerPriceEur(b) || 0)
+      if (sortBy === 'date_desc') return new Date(b.created_at) - new Date(a.created_at)
+      if (sortBy === 'price_asc') return aP - bP
+      if (sortBy === 'price_desc') return bP - aP
+      if (sortBy === 'sku_asc' || sortBy === 'sku_desc') {
+        const aSku = parseInt(a.reference, 10)
+        const bSku = parseInt(b.reference, 10)
+        const aValid = !Number.isNaN(aSku)
+        const bValid = !Number.isNaN(bSku)
+        if (!aValid && !bValid) return 0
+        if (!aValid) return 1 // non-numeric SKUs sort last regardless of direction
+        if (!bValid) return -1
+        return sortBy === 'sku_asc' ? aSku - bSku : bSku - aSku
+      }
       return 0
     })
 
@@ -380,7 +520,7 @@ export default function DealerCatalog({ routeCategory }) {
   useEffect(() => setVisibleCount(40), [
     filterBrand, filterCond, filterStatus, search, sortBy,
     filterPriceMin, filterPriceMax, filterYearMin, filterYearMax,
-    filterJewelleryType, filterMetal, filterSize, filterNewOnly, filterSourceType
+    filterJewelleryType, filterMetal, filterSize, filterNewOnly, filterSourceType, filterReadyToShip
   ])
 
   useEffect(() => {
@@ -395,6 +535,7 @@ export default function DealerCatalog({ routeCategory }) {
 
   // Tab counts from full loaded data (before client filters)
   const allWatchesCount = watches.length
+  const readyToShipCount = watches.filter(w => w.ready_to_ship).length
   const availableCount = watches.filter(w => w.status === 'available').length
   const newArrivalsCount = watches.filter(w => new Date(w.created_at) > cutoff).length
   const reservedCount = watches.filter(w => w.status === 'reserved').length
@@ -416,18 +557,14 @@ export default function DealerCatalog({ routeCategory }) {
     setFilterStatus('available')
     setActiveTab('available')
     setFilterSourceType('')
+    setFilterReadyToShip(false)
   }
 
   const hasActiveFilters = filterBrand || filterCond || filterMetal || filterSize ||
     filterJewelleryType || search || sortBy || filterPriceMin > 1000 || filterPriceMax < 150000 ||
-    filterYearMin || filterYearMax || filterNewOnly || (!lockedCategory && filterCategory) || filterSourceType
+    filterYearMin || filterYearMax || filterNewOnly || (!lockedCategory && filterCategory) || filterSourceType || filterReadyToShip
 
-  const brandOptions = (
-    lockedCategory === 'Watches' ? WATCH_BRANDS :
-    lockedCategory === 'Jewellery' ? JEWELLERY_BRANDS :
-    lockedCategory === 'Bags' ? [...new Set([...BAG_BRANDS,...SHOES_BRANDS,...ACCESSORIES_BRANDS])].sort() :
-    ALL_BRANDS
-  )
+  const brandOptions = brandOptionsFor(lockedCategory)
 
   const TABS = [
     { key: 'all', label: 'All Inventory', count: allWatchesCount },
@@ -501,6 +638,7 @@ export default function DealerCatalog({ routeCategory }) {
               <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)}>
                 <option value="available">Available</option>
                 <option value="reserved">Reserved</option>
+                {!isB2C && <option value="consignment">Consignment</option>}
                 <option value="">All status</option>
               </select>
             </div>
@@ -515,9 +653,12 @@ export default function DealerCatalog({ routeCategory }) {
             <div className="drawer-section">
               <div className="drawer-label">Sort</div>
               <select value={sortBy} onChange={e => setSortBy(e.target.value)}>
-                <option value="">Newest First</option>
+                <option value="">Default</option>
+                <option value="date_desc">Newest First</option>
                 <option value="price_asc">Price: Low → High</option>
                 <option value="price_desc">Price: High → Low</option>
+                <option value="sku_desc">SKU: High → Low</option>
+                <option value="sku_asc">SKU: Low → High</option>
               </select>
             </div>
             {(profile?.role === 'agent' || profile?.role === 'admin') && (
@@ -528,6 +669,14 @@ export default function DealerCatalog({ routeCategory }) {
                   <option value="express">Express</option>
                   <option value="sourced">Sourced</option>
                 </select>
+              </div>
+            )}
+            {lockedCategory !== 'Bags' && lockedCategory !== 'Jewellery' && (
+              <div className="drawer-section" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div className="drawer-label" style={{ marginBottom: 0 }}>Ready to Ship</div>
+                <div onClick={() => setFilterReadyToShip(v => !v)} style={{ cursor: 'pointer', width: 30, height: 16, borderRadius: 8, background: filterReadyToShip ? '#b8965a' : '#d8d4ce', position: 'relative', transition: 'background 0.2s', flexShrink: 0 }}>
+                  <div style={{ position: 'absolute', top: 2, left: filterReadyToShip ? 14 : 2, width: 12, height: 12, borderRadius: '50%', background: '#fff', transition: 'left 0.2s', boxShadow: '0 1px 2px rgba(0,0,0,0.2)' }} />
+                </div>
               </div>
             )}
             <button className="drawer-apply" onClick={() => setDrawerOpen(false)}>Apply Filters</button>
@@ -613,6 +762,20 @@ export default function DealerCatalog({ routeCategory }) {
             </div>
           )}
 
+          {/* Ready to Ship — watches only */}
+          {lockedCategory !== 'Bags' && lockedCategory !== 'Jewellery' && (
+          <div className="sidebar-acc-section">
+            <div className="sidebar-acc-header" style={{ cursor: 'pointer' }} onClick={() => setFilterReadyToShip(v => !v)}>
+              <span>Ready to Ship</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div style={{ width: 30, height: 16, borderRadius: 8, background: filterReadyToShip ? '#b8965a' : '#d8d4ce', position: 'relative', transition: 'background 0.2s', flexShrink: 0 }}>
+                  <div style={{ position: 'absolute', top: 2, left: filterReadyToShip ? 14 : 2, width: 12, height: 12, borderRadius: '50%', background: '#fff', transition: 'left 0.2s', boxShadow: '0 1px 2px rgba(0,0,0,0.2)' }} />
+                </div>
+              </div>
+            </div>
+          </div>
+          )}
+
           {/* Condition */}
           <div className="sidebar-acc-section">
             <SectionHeader label="Condition" open={expanded.condition} onToggle={() => toggleSec('condition')} count={filterCond ? 1 : 0} />
@@ -669,6 +832,13 @@ export default function DealerCatalog({ routeCategory }) {
                     <span className="sidebar-check-count">{opt.count}</span>
                   </label>
                 ))}
+                {!isB2C && (
+                  <label className="sidebar-radio-row">
+                    <input type="radio" name="avail" checked={filterStatus === 'consignment'}
+                      onChange={() => { setFilterStatus('consignment'); setFilterNewOnly(false); setActiveTab('all') }} />
+                    <span>Consignment</span>
+                  </label>
+                )}
                 <label className="sidebar-radio-row">
                   <input type="radio" name="avail" checked={filterNewOnly}
                     onChange={() => { setFilterNewOnly(true); setFilterStatus(''); setActiveTab('new') }} />
@@ -763,9 +933,12 @@ export default function DealerCatalog({ routeCategory }) {
             <div className="ctab-sortby">
               <span className="ctab-sort-label">Sort by</span>
               <select value={sortBy} onChange={e => setSortBy(e.target.value)}>
-                <option value="">Newest First</option>
+                <option value="">Default</option>
+                <option value="date_desc">Newest First</option>
                 <option value="price_asc">Price: Low → High</option>
                 <option value="price_desc">Price: High → Low</option>
+                <option value="sku_desc">SKU: High → Low</option>
+                <option value="sku_asc">SKU: Low → High</option>
               </select>
             </div>
           </div>
@@ -789,11 +962,22 @@ export default function DealerCatalog({ routeCategory }) {
               ))}
             </div>
           ) : filtered.length === 0 ? (
-            <div className="empty-state">
-              <div style={{ fontSize: 40, marginBottom: 12, opacity: 0.3 }}>◻</div>
-              <div style={{ fontWeight: 500, marginBottom: 6 }}>No items match your filters</div>
+            <div className="empty-state empty-state--catalog">
+              <svg className="empty-state-icon" width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path d="M21 21l-4.3-4.3" />
+                <path d="M8.5 11h5" />
+              </svg>
+              <div className="empty-state-title">
+                {hasActiveFilters ? 'No items match your filters' : 'No items available right now'}
+              </div>
+              <div className="empty-state-text">
+                {hasActiveFilters
+                  ? 'Try removing a filter or widening the price range.'
+                  : 'New pieces are added regularly. Please check back soon.'}
+              </div>
               {hasActiveFilters && (
-                <button className="sidebar-clear" onClick={clearAllFilters} style={{ marginTop: 4 }}>
+                <button className="btn btn-dark" onClick={clearAllFilters}>
                   Clear all filters
                 </button>
               )}
@@ -807,10 +991,16 @@ export default function DealerCatalog({ routeCategory }) {
 
                   return (
                     <div className="watch-card" key={w.id}>
-                      <a className="card-img-wrap" href={`/catalog/${toSlug(w)}`} onClick={e => { e.preventDefault(); navigate(`/catalog/${toSlug(w)}`); }}>
+                      <a className="card-img-wrap" href={`/catalog/${toSlug(w)}`} onClick={e => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return; e.preventDefault(); navigate(`/catalog/${toSlug(w)}`); }}>
                         <CardImages watch={w} />
-                        <button className="card-bookmark" onClick={e => e.stopPropagation()} title="Save">
-                          <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+                        {w.ready_to_ship && w.category !== 'Bags' && w.category !== 'Jewellery' && <span className="card-badge card-badge-ready">Ready to ship</span>}
+                        <button
+                          className="card-bookmark"
+                          onClick={e => toggleSave(e, w.id)}
+                          title={savedIds.has(w.id) ? 'Remove from saved' : 'Save'}
+                          style={savedIds.has(w.id) ? { color: '#b8965a', borderColor: '#b8965a', background: '#fff' } : {}}
+                        >
+                          <svg width="13" height="13" fill={savedIds.has(w.id) ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
                             <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
                           </svg>
                         </button>
@@ -818,16 +1008,17 @@ export default function DealerCatalog({ routeCategory }) {
                       <a className="card-body" href={`/catalog/${toSlug(w)}`} onClick={e => { e.preventDefault(); navigate(`/catalog/${toSlug(w)}`); }}>
                         <div className="card-brand">{w.brand}</div>
                         <div className="card-model">{w.model}</div>
-                        <div className="card-ref">{cleanRef(w.reference) ? `Ref. ${cleanRef(w.reference)}` : '—'}</div>
+                        {!w._isPreorder && <div className="card-ref">{cleanRef(w.reference) ? `Ref. ${cleanRef(w.reference)}` : '—'}</div>}
                         <div className="card-meta">
                           {w.notes && <span className="card-year">{w.notes}</span>}
                           {w.notes && shortenCond(w.condition) && <div className="card-dot" />}
                           {shortenCond(w.condition) && <span className="card-cond-pill">{shortenCond(w.condition)}</span>}
+                          {w.scope_of_delivery && <span className="card-cond-pill" style={{ marginLeft: 4, background: 'var(--surface2)', color: 'var(--text-muted)', border: '1px solid var(--border-light)' }}>{w.scope_of_delivery}</span>}
                         </div>
                       </a>
                       <div className="card-price-row">
                         <div className="card-price-block">
-                          <div className="card-price">{fmtPrice(w, currency, rate)}</div>
+                          <div className="card-price">{fmtPrice(w, currency, rate, isB2C)}</div>
                         </div>
                         <div className="card-cta">
                           <a className="btn-wa" href={`https://wa.me/${waNum}?text=${waMsg}`} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}>

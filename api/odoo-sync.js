@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { toJpeg } from './_imageUtils.js';
 
 const supabase = createClient(
   process.env.SUPABASE_URL || process.env.REACT_APP_SUPABASE_URL,
@@ -84,6 +85,14 @@ function parseItems(xml) {
   return items;
 }
 
+// Odoo's XML-RPC escapes text (&amp; &lt; ...). Decode it, or "Van Cleef & Arpels" is stored as "Van Cleef &amp; Arpels".
+function decodeXml(s) {
+  return String(s)
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&amp;/g, '&');
+}
+
 function parseVal(raw) {
   raw = raw.trim();
   let m;
@@ -94,19 +103,19 @@ function parseVal(raw) {
   m = raw.match(/^<boolean>([01])<\/boolean>$/);
   if (m) return m[1] === '1';
   m = raw.match(/^<string>([\s\S]*)<\/string>$/);
-  if (m) return m[1];
+  if (m) return decodeXml(m[1]);
   m = raw.match(/^<base64>([\s\S]*)<\/base64>$/);
   if (m) return m[1].replace(/\s/g, '');
   if (raw === '<nil/>') return null;
   if (raw.startsWith('<array>')) {
     const intM = raw.match(/<int>(\d+)<\/int>/);
     const strM = raw.match(/<string>([^<]+)<\/string>/);
-    if (intM && strM) return [parseInt(intM[1]), strM[1]];
+    if (intM && strM) return [parseInt(intM[1]), decodeXml(strM[1])];
     if (intM) return parseInt(intM[1]);
     return null;
   }
   m = raw.match(/<string>([\s\S]*?)<\/string>/);
-  if (m) return m[1];
+  if (m) return decodeXml(m[1]);
   m = raw.match(/<base64>([\s\S]*?)<\/base64>/);
   if (m) return m[1].replace(/\s/g, '');
   m = raw.match(/<int>(\d+)<\/int>/);
@@ -144,8 +153,9 @@ async function fetchSoldProductTemplateIds() {
   // Returns a Set of product.template IDs on any non-cancelled sale order (draft or confirmed).
   // Two-step: sale.order.line → product.product → product.template (works across all Odoo versions).
   try {
-    // Step 1: get product.product IDs from non-cancelled sale order lines
-    const domainXml = domainToXml([['order_id.state', '!=', 'cancel']]);
+    // Step 1: get product.product IDs from confirmed/done sale order lines only
+    // (drafts/quotations don't represent actual sales — don't hide the product yet)
+    const domainXml = domainToXml([['order_id.state', 'in', ['sale', 'done']]]);
     const body1 = `<?xml version="1.0"?><methodCall><methodName>execute_kw</methodName><params>` +
       `<param><value><string>${ODOO_DB}</string></value></param>` +
       `<param><value><int>${ODOO_UID}</int></value></param>` +
@@ -200,14 +210,59 @@ async function fetchSoldProductTemplateIds() {
   }
 }
 
+async function odooModelRead(model, domain, fields, limit = 200) {
+  const fieldsXml = fields.map(f => '<value><string>' + f + '</string></value>').join('');
+  const body = '<?xml version="1.0"?><methodCall><methodName>execute_kw</methodName><params>' +
+    '<param><value><string>' + ODOO_DB + '</string></value></param>' +
+    '<param><value><int>' + ODOO_UID + '</int></value></param>' +
+    '<param><value><string>' + ODOO_API_KEY + '</string></value></param>' +
+    '<param><value><string>' + model + '</string></value></param>' +
+    '<param><value><string>search_read</string></value></param>' +
+    '<param><value><array><data><value><array><data>' + domainToXml(domain) + '</data></array></value></data></array></value></param>' +
+    '<param><value><struct><member><name>fields</name><value><array><data>' + fieldsXml + '</data></array></value></member>' +
+    '<member><name>limit</name><value><int>' + limit + '</int></value></member></struct></value></param>' +
+    '</params></methodCall>';
+  const res = await fetch(ODOO_URL + '/xmlrpc/2/object', { method: 'POST', headers: { 'Content-Type': 'text/xml' }, body });
+  const text = await res.text();
+  if (text.includes('<fault>')) throw new Error('Odoo model read fault (' + model + '): ' + text.substring(0, 200));
+  return parseItems(text);
+}
+
+async function fetchBrandMap(templateIds) {
+  if (!templateIds.length) return {};
+  try {
+    const attrs = await odooModelRead('product.attribute', [['name', '=', 'Brand']], ['id'], 1);
+    if (!attrs.length) return {};
+    const brandAttrId = attrs[0].id;
+    const lines = await odooModelRead(
+      'product.template.attribute.line',
+      [['attribute_id', '=', brandAttrId], ['product_tmpl_id', 'in', templateIds]],
+      ['product_tmpl_id', 'value_ids'], 5000
+    );
+    if (!lines.length) return {};
+    const valueIds = [...new Set(lines.map(l => typeof l.value_ids === 'number' ? l.value_ids : null).filter(Boolean))];
+    if (!valueIds.length) return {};
+    const values = await odooModelRead('product.attribute.value', [['id', 'in', valueIds]], ['id', 'name'], valueIds.length);
+    const valueMap = {};
+    values.forEach(v => { valueMap[v.id] = v.name; });
+    const brandMap = {};
+    for (const line of lines) {
+      const tmplId = String(Array.isArray(line.product_tmpl_id) ? line.product_tmpl_id[0] : line.product_tmpl_id);
+      const valueId = typeof line.value_ids === 'number' ? line.value_ids : null;
+      if (tmplId && valueId && valueMap[valueId]) brandMap[tmplId] = valueMap[valueId];
+    }
+    return brandMap;
+  } catch (e) { console.error('fetchBrandMap error:', e); return {}; }
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
   const { batch_size = 5, offset = 0 } = req.body || {};
 
   try {
-    const domain = [['active', '=', true], ['categ_id', '=', JEWELRY_CATEG_ID], ['dr_free_qty', '>', 0]];
+    const domain = [['active', '=', true], ['categ_id', 'child_of', JEWELRY_CATEG_ID], ['qty_available', '>', 0]];
     const totalCount = await odooCount(domain);
-    const items = await odooRead(domain, ['id', 'name', 'default_code', 'list_price', 'description_sale', 'image_1920', 'qty_available', 'virtual_available', 'categ_id', 'x_studio_condition'], batch_size, offset);
+    const items = await odooRead(domain, ['id', 'name', 'default_code', 'list_price', 'x_b2b_price', 'description_sale', 'image_1920', 'qty_available', 'virtual_available', 'categ_id', 'x_studio_condition', 'brand_id'], batch_size, offset);
 
     // Fetch all product template IDs currently on any non-cancelled sale order (draft or confirmed).
     // These are definitively sold regardless of qty_available.
@@ -238,46 +293,14 @@ export default async function handler(req, res) {
     let added = 0, updated = 0, imagesAdded = 0;
     const errors = [];
 
+    // Fetch brand from Odoo attribute for this batch
+    const brandMap = await fetchBrandMap(items.map(i => i.id));
+
     for (const item of items) {
-      let brand = 'Unknown';
-      if (item.name) {
-        const brandMap = {
-          'bvlgari': 'Bulgari', 'bulgari': 'Bulgari',
-          'van cleef': 'Van Cleef & Arpels', 'vca': 'Van Cleef & Arpels',
-          'cartier': 'Cartier',
-          'chanel': 'Chanel',
-          'chopard': 'Chopard',
-          'hermes': 'Hermès', 'hermès': 'Hermès',
-          'louis vuitton': 'Louis Vuitton',
-          'gucci': 'Gucci',
-          'prada': 'Prada',
-          'dior': 'Dior',
-          'tiffany': 'Tiffany & Co',
-          'harry winston': 'Harry Winston',
-          'graff': 'Graff',
-          'piaget': 'Piaget',
-          'de beers': 'De Beers',
-          'mikimoto': 'Mikimoto',
-          'rolex': 'Rolex',
-          'omega': 'Omega',
-          'breitling': 'Breitling',
-          'patek': 'Patek Philippe',
-          'audemars': 'Audemars Piguet',
-          'richard mille': 'Richard Mille',
-          'iwc': 'IWC',
-          'jaeger': 'Jaeger-LeCoultre',
-          'vacheron': 'Vacheron Constantin',
-        };
-        const nameLower = item.name.toLowerCase();
-        // Also check reference for brand hints
-        const refLower = (item.default_code || '').toLowerCase();
-        for (const [key, val] of Object.entries(brandMap)) {
-          if (nameLower.includes(key) || refLower.includes(key)) {
-            brand = val;
-            break;
-          }
-        }
-      }
+      // brand_id is a Many2one → [id, 'Brand Name'] or false
+      const brand = (Array.isArray(item.brand_id) ? item.brand_id[1] : null)
+        || brandMap[String(item.id)]
+        || 'Unknown';
 
       const existingEntry = existingMap[String(item.id)];
       const isExisting = !!existingEntry;
@@ -311,6 +334,8 @@ export default async function handler(req, res) {
         model: (item.name || '').trim(),
         reference: item.default_code ? (item.default_code.match(/(\d+)$/) || [])[1] || item.default_code : null,
         price_eur: item.list_price || null,
+        b2b_price_eur: item.x_b2b_price > 0 ? item.x_b2b_price : null,
+        b2c_price_eur: item.list_price > 0 ? item.list_price : null,
         condition: item.x_studio_condition || 'Pre-owned',
         // Always set status: sold if on active order, available if order was cancelled (was sold → now free), skip if reserved
         ...(isSold ? { status: 'sold' } : currentStatus === 'sold' ? { status: 'available' } : isExisting ? {} : { status: 'available' }),
@@ -332,7 +357,7 @@ export default async function handler(req, res) {
         // Primary image
         if (item.image_1920 && item.image_1920 !== false) {
           try {
-            const buffer = Buffer.from(item.image_1920, 'base64');
+            const buffer = await toJpeg(Buffer.from(item.image_1920, 'base64'));
             const path = watchId + '/odoo_primary.jpg';
             const { error: upErr } = await supabase.storage.from('watch-images').upload(path, buffer, { contentType: 'image/jpeg', upsert: true });
             if (!upErr) {
@@ -350,7 +375,7 @@ export default async function handler(req, res) {
           const extraImg = extras[i];
           if (!extraImg.image_1920 || extraImg.image_1920 === false) continue;
           try {
-            const buffer = Buffer.from(extraImg.image_1920, 'base64');
+            const buffer = await toJpeg(Buffer.from(extraImg.image_1920, 'base64'));
             const path = watchId + '/odoo_extra_' + i + '.jpg';
             const { error: upErr } = await supabase.storage.from('watch-images').upload(path, buffer, { contentType: 'image/jpeg', upsert: true });
             if (!upErr) {

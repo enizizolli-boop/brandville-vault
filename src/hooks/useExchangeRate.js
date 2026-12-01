@@ -1,15 +1,16 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 
-const FALLBACK_RATES = { 'EUR-USD': 1.08, 'CNY-EUR': 0.13 }
+const FALLBACK_RATES = { 'EUR-USD': 1.08, 'USD-CNY': 7.24, 'HKD-EUR': 0.12 }
 
-export function useExchangeRate(from = 'EUR', to = 'USD', options = {}) {
-  const { fallback = true } = options
+export function useExchangeRate(from = 'EUR', to = 'USD') {
   const [rate, setRate] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [tick, setTick] = useState(0)
+
+  const refetch = useCallback(() => setTick(t => t + 1), [])
 
   useEffect(() => {
-    let cancelled = false
     setLoading(true)
     async function fetchRate() {
       const { data, error } = await supabase
@@ -21,15 +22,7 @@ export function useExchangeRate(from = 'EUR', to = 'USD', options = {}) {
         .limit(1)
 
       if (!error && data && data.length > 0) {
-        if (cancelled) return
         setRate(Number(data[0].rate))
-        setLoading(false)
-        return
-      }
-
-      if (!fallback) {
-        if (cancelled) return
-        setRate(null)
         setLoading(false)
         return
       }
@@ -37,17 +30,14 @@ export function useExchangeRate(from = 'EUR', to = 'USD', options = {}) {
       try {
         const res = await fetch(`https://api.frankfurter.app/latest?from=${from}&to=${to}`)
         const json = await res.json()
-        if (cancelled) return
         setRate(json.rates[to])
       } catch {
-        if (cancelled) return
         setRate(FALLBACK_RATES[`${from}-${to}`] || 1)
       }
       setLoading(false)
     }
     fetchRate()
-    return () => { cancelled = true }
-  }, [from, to, fallback])
+  }, [from, to, tick])
 
-  return { rate, loading }
+  return { rate, loading, refetch }
 }

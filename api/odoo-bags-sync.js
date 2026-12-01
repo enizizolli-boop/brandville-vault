@@ -1,4 +1,10 @@
 import { createClient } from '@supabase/supabase-js';
+import { createHash } from 'crypto';
+import { toJpeg } from './_imageUtils.js';
+
+// Fingerprint of a whole image. (Comparing only the first 100 base64 characters matched the file header, which is
+// the same for every photo of the same size and format, so different photos were dropped as duplicates.)
+const imageKey = b64 => createHash('sha1').update(String(b64)).digest('hex');
 
 const supabase = createClient(
   process.env.SUPABASE_URL || process.env.REACT_APP_SUPABASE_URL,
@@ -83,6 +89,14 @@ function parseItems(xml) {
   return items;
 }
 
+// Odoo's XML-RPC escapes text (&amp; &lt; ...). Decode it, or "Van Cleef & Arpels" is stored as "Van Cleef &amp; Arpels".
+function decodeXml(s) {
+  return String(s)
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&amp;/g, '&');
+}
+
 function parseVal(raw) {
   raw = raw.trim();
   let m;
@@ -93,19 +107,19 @@ function parseVal(raw) {
   m = raw.match(/^<boolean>([01])<\/boolean>$/);
   if (m) return m[1] === '1';
   m = raw.match(/^<string>([\s\S]*)<\/string>$/);
-  if (m) return m[1];
+  if (m) return decodeXml(m[1]);
   m = raw.match(/^<base64>([\s\S]*)<\/base64>$/);
   if (m) return m[1].replace(/\s/g, '');
   if (raw === '<nil/>') return null;
   if (raw.startsWith('<array>')) {
     const intM = raw.match(/<int>(\d+)<\/int>/);
     const strM = raw.match(/<string>([^<]+)<\/string>/);
-    if (intM && strM) return [parseInt(intM[1]), strM[1]];
+    if (intM && strM) return [parseInt(intM[1]), decodeXml(strM[1])];
     if (intM) return parseInt(intM[1]);
     return null;
   }
   m = raw.match(/<string>([\s\S]*?)<\/string>/);
-  if (m) return m[1];
+  if (m) return decodeXml(m[1]);
   m = raw.match(/<int>(\d+)<\/int>/);
   if (m) return parseInt(m[1]);
   m = raw.match(/<double>([^<]+)<\/double>/);
@@ -319,6 +333,23 @@ function extractBrand(name, sku) {
   return 'Unknown';
 }
 
+// Templates whose entire on-hand stock sits in the RealReal warehouse (consigned there, code 'Real').
+// They are not for sale in the Vault, so they are left out of the live list and get marked sold.
+// Stock in any other warehouse (Tirana, Magazina Zyra TR, Bulgaria, ...) still counts.
+async function fetchRealRealOnlyIds() {
+  const quants = await odooModelRead('stock.quant',
+    [['location_id.warehouse_id.code', '=', 'Real'], ['location_id.usage', '=', 'internal'], ['quantity', '>', 0]],
+    ['product_tmpl_id', 'quantity'], 5000);
+  const realReal = new Map();
+  for (const q of quants) {
+    const id = Array.isArray(q.product_tmpl_id) ? q.product_tmpl_id[0] : q.product_tmpl_id;
+    if (typeof id === 'number') realReal.set(id, (realReal.get(id) || 0) + (q.quantity || 0));
+  }
+  if (realReal.size === 0) return [];
+  const templates = await odooModelRead('product.template', [['id', 'in', [...realReal.keys()]]], ['id', 'qty_available'], realReal.size);
+  return templates.filter(t => (t.qty_available || 0) - realReal.get(t.id) <= 0).map(t => t.id);
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
   const { batch_size = 5, offset = 0 } = req.body || {};
@@ -326,25 +357,34 @@ export default async function handler(req, res) {
   try {
     const domain = [
       ['active', '=', true],
-      ['website_published', '=', true],
-      ['dr_free_qty', '>', 0],
+      ['is_published', '=', true],
+      // Shop rule in Odoo: a bag in the Tirana (1|Tirane) or Sofia (BGStore) shop shows in the Vault only after 2 months
+      // there. Odoo sets x_vault_hold itself and clears it on x_vault_from. A held bag drops out of this list, so it is
+      // marked sold (hidden) like any other bag that left the list, and comes back as available once the hold ends.
+      ['x_vault_hold', '=', false],
+      ['qty_available', '>', 0],
+      // also require forecast > 0: a bag reserved on a confirmed order (on hand 1, forecast 0) is sold.
+      // on hand must stay > 0 too, so a stale incoming transfer can never bring a sold bag back.
+      ['virtual_available', '>', 0],
       ['categ_id', '!=', 8],
     ];
 
+    // Not for sale: bags whose only stock is at RealReal
+    const realRealOnly = await fetchRealRealOnlyIds();
+    if (realRealOnly.length > 0) domain.push(['id', 'not in', realRealOnly]);
+
     const totalCount = await odooCount(domain);
-    const allIdItems = await odooRead(domain, ['id'], 2000, 0);
-    const allTemplateIds = (allIdItems || []).map(i => i.id);
-    const attrMap = await fetchAttributeMap(allTemplateIds);
-    const attrMapDebug = { size: Object.keys(attrMap).length, sample: Object.entries(attrMap).slice(0, 3).map(([k, v]) => ({ id: k, attrs: v })) };
     const allItems = await odooRead(
       domain,
-      ['id', 'name', 'default_code', 'standard_price', 'description_sale', 'image_1920', 'categ_id'],
+      ['id', 'name', 'default_code', 'standard_price', 'list_price', 'x_b2b_price', 'description_sale', 'categ_id'],
       batch_size,
       offset
     );
-    // Process every eligible item — items with no primary may still have extra images.
-    // Downstream logic computes primary+extras and removes any that end up truly imageless.
     const items = allItems || [];
+
+    // Fetch attributes only for this batch's items to avoid per-call full-catalog scan
+    const attrMap = items.length > 0 ? await fetchAttributeMap(items.map(i => i.id)) : {};
+    const attrMapDebug = { size: Object.keys(attrMap).length, sample: Object.entries(attrMap).slice(0, 3).map(([k, v]) => ({ id: k, attrs: v })) };
 
     // Sold status is handled by the cron job — skip here to avoid timeout
     const soldTemplateIds = new Set();
@@ -365,7 +405,7 @@ export default async function handler(req, res) {
     const existingMap = {};
     (existing || []).forEach(i => { existingMap[i.odoo_product_id] = { id: i.id, status: i.status }; });
 
-    // Fetch extra product images for this batch
+    // Fetch product images for this batch via product.image model
     const extraImagesMap = {};
     try {
       const extraImgs = await odooReadProductImages(items.map(i => i.id));
@@ -378,6 +418,26 @@ export default async function handler(req, res) {
         extraImagesMap[key].sort((a, b) => (a.sequence || 0) - (b.sequence || 0));
       }
     } catch (e) { console.error('Extra images fetch error:', e); }
+
+    // Always fetch image_1920 for all items and prepend it at position 0.
+    // Previously this only ran for items with no extras, causing bags to show
+    // a back/side extra as the cover when a front primary existed in Odoo.
+    const allItemIds = items.map(i => i.id);
+    if (allItemIds.length > 0) {
+      try {
+        const primaries = await odooModelRead('product.template', [['id', 'in', allItemIds]], ['id', 'image_1920'], allItemIds.length);
+        for (const p of primaries) {
+          if (p.image_1920 && p.image_1920 !== false) {
+            const primaryEntry = { product_tmpl_id: p.id, image_1920: p.image_1920, sequence: -1 };
+            if (!extraImagesMap[String(p.id)]) {
+              extraImagesMap[String(p.id)] = [primaryEntry];
+            } else {
+              extraImagesMap[String(p.id)].unshift(primaryEntry);
+            }
+          }
+        }
+      } catch (e) { console.error('Primary image fetch error:', e); }
+    }
 
     let removed = 0;
 
@@ -427,6 +487,9 @@ export default async function handler(req, res) {
         model: (item.name || '').trim(),
         reference: item.default_code || null,
         price_eur: priceEur,
+        cost_eur: cost > 0 ? cost : null,
+        b2c_price_eur: item.list_price > 0 ? item.list_price : null,
+        b2b_price_eur: item.x_b2b_price > 0 ? item.x_b2b_price : null,
         category,
         subcategory: subcategory || null,
         condition,
@@ -447,52 +510,86 @@ export default async function handler(req, res) {
       isExisting ? updated++ : added++;
 
       if (watchId) {
-        const extras = extraImagesMap[String(item.id)] || [];
-        const odooTotal = (item.image_1920 && item.image_1920 !== false ? 1 : 0) + extras.length;
+        // Deduplicate by image content — Odoo sometimes stores the primary image
+        // in product.image records AND separately in template.image_1920, causing
+        // identical thumbnails. Compare the whole image to detect the same file.
+        const seenKeys = new Set()
+        const allImages = (extraImagesMap[String(item.id)] || []).filter(img => {
+          if (!img.image_1920 || img.image_1920 === false) return false
+          const key = imageKey(img.image_1920)
+          if (seenKeys.has(key)) return false
+          seenKeys.add(key)
+          return true
+        })
+        const odooTotal = allImages.length;
 
         const { count: dbCount } = await supabase.from('product_images')
           .select('id', { count: 'exact', head: true }).eq('product_id', watchId);
         const existing = dbCount || 0;
 
         if (odooTotal === 0 && existing === 0) {
-          // No images at all — remove the product
           await supabase.from('products').delete().eq('id', watchId);
           isExisting ? updated-- : added--;
         } else if (existing < odooTotal) {
-          // Upload only missing images
-          let position = existing;
-
-          // Primary image (only if none stored yet)
-          if (existing === 0 && item.image_1920 && item.image_1920 !== false) {
+          let uploaded = 0;
+          const toUpload = allImages.slice(existing);
+          for (let i = 0; i < toUpload.length; i++) {
+            const imgData = toUpload[i].image_1920;
+            if (!imgData || imgData === false) continue;
             try {
-              const buffer = Buffer.from(item.image_1920, 'base64');
-              const path = watchId + '/bag_primary.jpg';
+              const pos = existing + uploaded;
+              const buffer = await toJpeg(Buffer.from(imgData, 'base64'));
+              const path = pos === 0 ? watchId + '/bag_primary.jpg' : watchId + '/bag_extra_' + pos + '.jpg';
               const { error: upErr } = await supabase.storage.from('watch-images').upload(path, buffer, { contentType: 'image/jpeg', upsert: true });
               if (!upErr) {
                 const { data: { publicUrl } } = supabase.storage.from('watch-images').getPublicUrl(path);
-                await supabase.from('product_images').insert({ product_id: watchId, url: publicUrl, position });
-                position++; imagesAdded++;
+                const { error: insErr } = await supabase.from('product_images').insert({ product_id: watchId, url: publicUrl, position: pos });
+                if (!insErr) { uploaded++; imagesAdded++; }
+                else console.error('Img insert error for', watchId, ':', insErr.message);
+              } else {
+                console.error('Img upload error for', watchId, ':', upErr.message);
               }
-            } catch (e) { console.error('Primary img error:', e); }
+            } catch (e) { console.error('Img error:', e); }
           }
-
-          // Extra images — only upload ones beyond what's already stored
-          const extrasToUpload = extras.slice(Math.max(0, existing - 1));
-          for (let i = 0; i < extrasToUpload.length; i++) {
-            const extraImg = extrasToUpload[i];
-            if (!extraImg.image_1920 || extraImg.image_1920 === false) continue;
-            try {
-              const buffer = Buffer.from(extraImg.image_1920, 'base64');
-              const path = watchId + '/bag_extra_' + position + '.jpg';
-              const { error: upErr } = await supabase.storage.from('watch-images').upload(path, buffer, { contentType: 'image/jpeg', upsert: true });
-              if (!upErr) {
-                const { data: { publicUrl } } = supabase.storage.from('watch-images').getPublicUrl(path);
-                await supabase.from('product_images').insert({ product_id: watchId, url: publicUrl, position });
-                position++; imagesAdded++;
-              }
-            } catch (e) { console.error('Extra img error:', e); }
+          if (existing === 0 && uploaded === 0) {
+            await supabase.from('products').delete().eq('id', watchId);
+            isExisting ? updated-- : added--;
           }
+        }
+      }
+    }
 
+    // Cleanup: on the first batch (offset=0), sweep ALL odoo_bags products
+    // for missing images so stale imageless entries are caught immediately.
+    // On subsequent batches only check the current batch to keep it fast.
+    if (offset === 0) {
+      const { data: allBagsProducts } = await supabase
+        .from('products')
+        .select('id')
+        .eq('source', 'odoo_bags');
+
+      for (const prod of allBagsProducts || []) {
+        const { count } = await supabase.from('product_images')
+          .select('id', { count: 'exact', head: true }).eq('product_id', prod.id);
+        if (!count || count === 0) {
+          await supabase.from('products').delete().eq('id', prod.id);
+          removed++;
+        }
+      }
+    } else {
+      const batchOdooIds = items.map(i => String(i.id));
+      const { data: batchProducts } = await supabase
+        .from('products')
+        .select('id')
+        .eq('source', 'odoo_bags')
+        .in('odoo_product_id', batchOdooIds);
+
+      for (const prod of batchProducts || []) {
+        const { count } = await supabase.from('product_images')
+          .select('id', { count: 'exact', head: true }).eq('product_id', prod.id);
+        if (!count || count === 0) {
+          await supabase.from('products').delete().eq('id', prod.id);
+          removed++;
         }
       }
     }

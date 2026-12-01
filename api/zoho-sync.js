@@ -78,6 +78,52 @@ async function fetchAllItems(accessToken) {
   return items;
 }
 
+// The List API's available_stock never reflects Sales Order commitments. The
+// authoritative field, available_for_sale_stock, only exists on the per-item
+// Detail endpoint (verified directly against Zoho — confirmed via OAuth scope
+// fix). Checking every item via Detail doesn't scale for the full catalog, but
+// it's cheap for the handful of items actually being written in one batch.
+// Returns null on failure — caller should fail open (treat as available)
+// rather than risk wrongly hiding an item over a transient API error.
+async function fetchAvailableForSale(accessToken, itemId, isRetry = false) {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let res;
+    try {
+      res = await fetch(
+        `https://www.zohoapis.eu/inventory/v1/items/${itemId}?organization_id=${process.env.ZOHO_ORG_ID}`,
+        { headers: { Authorization: `Zoho-oauthtoken ${accessToken}` }, signal: controller.signal }
+      );
+    } finally { clearTimeout(timer); }
+    if (res.status === 429 && !isRetry) {
+      await new Promise(r => setTimeout(r, 3000));
+      return fetchAvailableForSale(accessToken, itemId, true);
+    }
+    if (!res.ok) {
+      console.error(`fetchAvailableForSale: ${itemId} returned HTTP ${res.status}`);
+      return { availForSale: null, readyToShip: false };
+    }
+    const data = await res.json();
+    const item = data?.item || {};
+    const committed = item.committed_stock;
+    const warehouses = item.warehouses || [];
+    const nikoBG = warehouses.find(w => w.warehouse_name === 'Niko BG');
+    const readyToShip = nikoBG ? Number(nikoBG.warehouse_available_for_sale_stock) > 0 : false;
+    const isCommitted = Number(committed ?? 0) > 0;
+    if (isCommitted) return { availForSale: 0, readyToShip };
+    // available_for_sale_stock is not always present in the detail API response.
+    // Fall back through actual_available_stock → available_stock → stock_on_hand
+    // so we never return null when the primary field is simply absent.
+    const val = item.available_for_sale_stock ?? item.actual_available_stock ?? item.available_stock ?? item.stock_on_hand;
+    const availForSale = val !== undefined && val !== null ? Number(val) : null;
+    return { availForSale, readyToShip };
+  } catch (e) {
+    console.error(`fetchAvailableForSale failed for ${itemId}:`, e.message);
+    return { availForSale: null, readyToShip: false };
+  }
+}
+
 // Cache Zoho items in sync_log for 10 minutes so each batch call in a sync session
 // reuses the same snapshot instead of re-fetching all pages from Zoho every time.
 async function getAllItemsCached(accessToken, forceRefresh = false) {
@@ -165,18 +211,27 @@ async function fetchAndUploadZohoImages(accessToken, zohoItem, productId) {
           if (imageFiles.length > 0) {
             await supabase.from('product_images').delete().eq('product_id', productId);
             let uploaded = 0;
+            const seenFingerprints = new Set();
+            let pos = 0;
             for (let i = 0; i < imageFiles.length; i++) {
               try {
                 const imgBuffer = Buffer.from(await imageFiles[i].async('arraybuffer'));
-                const path = `${productId}/zoho_${i}.jpg`;
+                const fingerprint = `${imgBuffer.length}:${imgBuffer.slice(0, 512).toString('hex')}`;
+                if (seenFingerprints.has(fingerprint)) {
+                  console.log(`[img] ${itemId}: skipping duplicate image at ZIP index ${i}`);
+                  continue;
+                }
+                seenFingerprints.add(fingerprint);
+                const path = `${productId}/zoho_${pos}.jpg`;
                 const { error: upErr } = await supabase.storage.from('watch-images').upload(path, imgBuffer, { contentType: 'image/jpeg', upsert: true });
-                if (upErr) { console.error(`[img] ${itemId}: upload error pos ${i}:`, upErr.message); continue; }
+                if (upErr) { console.error(`[img] ${itemId}: upload error pos ${pos}:`, upErr.message); continue; }
                 const { data: { publicUrl } } = supabase.storage.from('watch-images').getPublicUrl(path);
-                await supabase.from('product_images').insert({ product_id: productId, url: publicUrl, position: i });
+                await supabase.from('product_images').upsert({ product_id: productId, url: publicUrl, position: pos }, { onConflict: 'product_id,position' });
+                pos++;
                 uploaded++;
               } catch (e) { console.error(`[img] ${itemId}: ZIP image ${i} error:`, e.message); }
             }
-            console.log(`[img] ${itemId}: ZIP uploaded ${uploaded}/${imageFiles.length}`);
+            console.log(`[img] ${itemId}: ZIP uploaded ${uploaded}/${imageFiles.length} (${imageFiles.length - uploaded} duplicates skipped)`);
             return uploaded;
           }
           console.log(`[img] ${itemId}: ZIP has no usable files — trying primary image`);
@@ -319,7 +374,8 @@ function mapZohoItem(item) {
   const model = (item.cf_model || item.name || 'Unknown').trim();
   const reference = item.sku || null;
   const scopeRaw = item.cf_scope_of_delivery || null;
-  const notes = item.description && item.description.trim() ? item.description.trim() : null;
+  const rawDesc = item.description && item.description.trim() ? item.description.trim() : null;
+  const notes = rawDesc && /^\d+\s*-\s*\S/.test(rawDesc) ? null : rawDesc;
 
   const condition = item.cf_conditions && item.cf_conditions.trim() ? item.cf_conditions.trim() : 'Pre-owned';
 
@@ -357,25 +413,10 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: false, error: 'Zoho returned 0 items — aborting to prevent accidental deletion', removed: 0 });
     }
 
-    // TEMP DEBUG — remove after diagnosing item 157296000036115527 (SKU 15942)
-    const debugItem = allItems.find(i => String(i.item_id) === '157296000036115527');
-    if (debugItem) {
-      console.log('[debug-15942] raw item from LIST endpoint:', JSON.stringify({
-        item_id: debugItem.item_id,
-        sku: debugItem.sku,
-        cf_stage: debugItem.cf_stage,
-        stage: debugItem.stage,
-        available_for_sale_stock: debugItem.available_for_sale_stock,
-        available_stock: debugItem.available_stock,
-        actual_available_stock: debugItem.actual_available_stock,
-        stock_on_hand: debugItem.stock_on_hand,
-      }));
-    } else {
-      console.log('[debug-15942] item 157296000036115527 NOT found in allItems list at all');
-    }
-
-    // Filter: stage must be "Per oferte" AND accounting available_for_sale_stock >= 1
-    const isLive = item => (item.cf_stage || item.stage || '') === 'Per oferte' && Number(item.available_for_sale_stock ?? 0) >= 1;
+    // available_for_sale_stock is the single source of truth: it accounts for SO
+    // commitments and physical stock. Fall back to available_stock if the field is
+    // absent from the list API response.
+    const isLive = item => (item.cf_stage || '') === 'Per oferte' && Number(item.available_for_sale_stock ?? item.available_stock ?? 0) >= 1;
     let zohoItems = allItems.filter(isLive);
     const totalOnStore = zohoItems.length;
 
@@ -429,14 +470,21 @@ export default async function handler(req, res) {
     // Remove stale items on first batch only (out of stock or removed from storefront)
     let removed = 0;
     if (offset === 0) {
+      // Only count non-sold items — comparing live Zoho items against all historical
+      // sold items would always fail the safety guard (170 live vs 1600+ total).
       const { data: allExisting } = await supabase
-        .from('products').select('zoho_item_id').eq('source', 'zoho');
+        .from('products').select('zoho_item_id').eq('source', 'zoho').neq('status', 'sold');
       const allExistingIds = (allExisting || []).map(i => i.zoho_item_id);
       const liveZohoIds = allItems.filter(isLive).map(i => String(i.item_id));
-      // Safety guard — abort only if Zoho returned suspiciously few TOTAL items vs DB.
+      // Safety guards: abort if Zoho returned suspiciously few TOTAL items vs DB,
+      // OR if the live-filter itself collapsed (e.g. a field-name bug) and would
+      // wipe out most of the active catalog.
       const minExpected = Math.ceil(allExistingIds.length * 0.5);
+      const minLiveExpected = Math.ceil(allExistingIds.length * 0.3);
       if (allItems.length < minExpected) {
         console.error(`Stale cleanup aborted: Zoho returned only ${allItems.length} total items but DB has ${allExistingIds.length} — looks like a partial API response`);
+      } else if (allExistingIds.length > 20 && liveZohoIds.length < minLiveExpected) {
+        console.error(`Stale cleanup aborted: live-filter matched only ${liveZohoIds.length} items but DB has ${allExistingIds.length} zoho products — looks like a broken filter, not a real mass removal`);
       } else {
         const toDelete = allExistingIds.filter(id => !liveZohoIds.includes(id));
         if (toDelete.length > 0) {
@@ -453,11 +501,32 @@ export default async function handler(req, res) {
 
     for (const zohoItem of zohoItems) {
       const mapped = mapZohoItem(zohoItem);
+
+      // Authoritative check: does this item actually have stock free of Sales
+      // Order commitments right now? available_stock (used in the pre-filter
+      // above) doesn't reflect this; available_for_sale_stock does, but only
+      // via the per-item Detail endpoint.
+      // null on failure: do NOT fall back to 'available' for existing items —
+      // that would re-activate something the webhook or a previous sync correctly
+      // marked sold. Only set 'available' when we have a positive confirmation.
+      const { availForSale, readyToShip } = await fetchAvailableForSale(accessToken, zohoItem.item_id);
+      if (availForSale !== null && availForSale < 1) {
+        mapped.status = 'sold';
+      } else if (availForSale === null && existingMap[mapped.zoho_item_id]) {
+        // Can't confirm — preserve existing DB status rather than resetting to 'available'
+        delete mapped.status;
+      }
+      mapped.ready_to_ship = readyToShip;
+
       let watchId = existingMap[mapped.zoho_item_id];
 
       if (watchId) {
-        // Already linked by zoho_item_id — update fields
-        await supabase.from('products').update(mapped).eq('id', watchId);
+        // Already linked by zoho_item_id — update fields.
+        // Don't overwrite a known reference with null: Zoho's list API sometimes
+        // omits the sku field for certain items even though it's set in Zoho.
+        const updatePayload = { ...mapped };
+        if (!updatePayload.reference) delete updatePayload.reference;
+        await supabase.from('products').update(updatePayload).eq('id', watchId);
         updated++;
       } else {
         // Fallback: find a manually-added product with the same SKU/reference
