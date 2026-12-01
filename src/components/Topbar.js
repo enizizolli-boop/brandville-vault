@@ -138,6 +138,7 @@ function MobileMenu({ profile, currency, setCurrency, onNavigate, onSignOut, onC
           {profile?.is_supplier && profile?.role !== 'supplier' && profile?.role !== 'jewellery_supplier' && <button className="btn btn-sm" onClick={() => { onClose(); onNavigate('/supplier') }}>Supplier</button>}
           {(profile?.role === 'agent' || profile?.role === 'admin' || profile?.role === 'jewellery_agent') && <button className="btn btn-sm" onClick={() => { onClose(); onNavigate('/agent') }}>Agent Panel</button>}
           {(profile?.role === 'agent' || profile?.role === 'admin' || profile?.role === 'jewellery_agent') && <button className="btn btn-sm" onClick={() => { onClose(); onNavigate('/want-to-buy') }}>Want to Buy</button>}
+          <button className="btn btn-sm" onClick={() => { onClose(); onNavigate('/account') }}>My Account</button>
           <button className="btn btn-sm" onClick={onSignOut}>Sign out</button>
         </div>
       </div>
