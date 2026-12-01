@@ -53,6 +53,13 @@ function RoleRedirect() {
   return <Navigate to="/home" replace />
 }
 
+function RootRoute() {
+  const { user, loading } = useAuth()
+  if (loading) return <div className="loading-page"><div className="spinner" /></div>
+  if (!user) return <Landing />
+  return <RoleRedirect />
+}
+
 export default function App() {
   return (
     <AuthProvider>
@@ -60,12 +67,12 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/landing" element={<Landing />} />
+          <Route path="/" element={<RootRoute />} />
           <Route path="/preview/:token" element={<PreviewCatalog />} />
           <Route path="/preview/:token/detail" element={<PreviewDetail />} />
           <Route path="/login" element={<Login />} />
           <Route path="/join/:token" element={<JoinPage />} />
           <Route path="/reset-password" element={<ResetPassword />} />
-          <Route path="/" element={<PrivateRoute><RoleRedirect /></PrivateRoute>} />
           <Route path="/home" element={<PrivateRoute allowedRoles={['dealer', 'agent', 'admin', 'b2c', 'jewellery_agent']}><Home /></PrivateRoute>} />
           <Route path="/catalog" element={<PrivateRoute allowedRoles={['dealer', 'admin', 'agent', 'b2c', 'jewellery_agent']}><DealerCatalog /></PrivateRoute>} />
           <Route path="/watches" element={<PrivateRoute allowedRoles={['dealer', 'admin', 'agent', 'b2c', 'jewellery_agent']}><DealerCatalog routeCategory="Watches" /></PrivateRoute>} />

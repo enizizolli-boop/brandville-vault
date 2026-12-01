@@ -2,6 +2,25 @@ import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import "./Landing.css";
 
+const TRUST_BADGES = [
+  {
+    icon: <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>,
+    label: "Verified Inventory", sub: "100% Authentic",
+  },
+  {
+    icon: <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>,
+    label: "Global Network", sub: "Trusted Dealers",
+  },
+  {
+    icon: <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>,
+    label: "Secure Transactions", sub: "Protected Deals",
+  },
+  {
+    icon: <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>,
+    label: "Fast Worldwide Shipping", sub: "Insured Delivery",
+  },
+];
+
 const SERVICES = [
   { n: "01", title: "Watches", text: "Pre-owned timepieces from the leading Swiss and independent houses, checked and documented." },
   { n: "02", title: "Bags & jewelry", text: "Iconic handbags and fine jewelry, with condition and accessories stated clearly on every piece." },
@@ -39,32 +58,60 @@ export default function Landing() {
 
   return (
     <div className="bv">
+      {/* Header */}
       <header className="bv-wrap bv-header">
         <div className="bv-logo">
-          <span className="bv-logo-main">BRANDVILLE</span>
-          <span className="bv-logo-sub">VAULT</span>
+          <span className="bv-serif bv-logo-main">Brandville</span>
+          <span className="bv-serif bv-logo-vault">Vault</span>
         </div>
         <nav className="bv-nav">
           <a href="#about">About</a>
           <a href="#services">What we do</a>
-          <a href="/login">Login</a>
-          <a href="#access" className="bv-nav-cta">Request access</a>
+          <a href="#access">Request access</a>
         </nav>
+        <div className="bv-nav-actions">
+          <a href="/login" className="bv-nav-login">Login</a>
+          <a href="#access" className="bv-btn bv-btn-sm">Request access</a>
+        </div>
       </header>
 
-      <section className="bv-wrap bv-hero bv-divider">
-        <span className="bv-eyebrow">PRIVATE CATALOG · BY INVITATION</span>
-        <h1 className="bv-serif bv-h1">Rare pieces. Private access.</h1>
-        <p className="bv-lead">
-          Brandville Vault is our private catalog of authenticated watches, bags and jewelry.
-          Access is reserved for verified collectors, dealers and partners.
-        </p>
-        <div className="bv-actions">
-          <a href="#access" className="bv-btn">Request catalog access</a>
-          <a href="#about" className="bv-link">Learn about us →</a>
+      {/* Hero */}
+      <section className="bv-hero bv-divider">
+        <div className="bv-wrap bv-hero-inner">
+          <div className="bv-hero-left">
+            <span className="bv-eyebrow">PRIVATE CATALOG · BY INVITATION</span>
+            <h1 className="bv-serif bv-h1">Rare pieces.<br />Private access.</h1>
+            <p className="bv-lead">
+              Brandville Vault is our private catalog of authenticated watches, bags and jewelry.
+              Access is reserved for verified collectors, dealers and partners.
+            </p>
+            <div className="bv-actions">
+              <a href="#access" className="bv-btn">Request catalog access</a>
+              <a href="#about" className="bv-link">Learn about us →</a>
+            </div>
+            <div className="bv-badges">
+              {TRUST_BADGES.map((b) => (
+                <div key={b.label} className="bv-badge">
+                  <div className="bv-badge-icon">{b.icon}</div>
+                  <div>
+                    <div className="bv-badge-label">{b.label}</div>
+                    <div className="bv-badge-sub">{b.sub}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="bv-hero-right">
+            <img
+              src={`${process.env.PUBLIC_URL}/hero-watch.jpg`}
+              alt=""
+              className="bv-hero-img"
+            />
+          </div>
         </div>
       </section>
 
+      {/* About */}
       <section id="about" className="bv-wrap bv-section bv-split bv-divider">
         <div className="bv-col-left">
           <span className="bv-eyebrow">WHO WE ARE</span>
@@ -87,22 +134,26 @@ export default function Landing() {
         </div>
       </section>
 
-      <section id="services" className="bv-wrap bv-section bv-divider">
-        <div className="bv-heading">
-          <span className="bv-eyebrow">WHAT WE DO</span>
-          <h2 className="bv-serif bv-h2">From sourcing to delivery.</h2>
-        </div>
-        <div className="bv-grid">
-          {SERVICES.map((s) => (
-            <div key={s.n} className="bv-card">
-              <span className="bv-serif bv-num">{s.n}</span>
-              <h3>{s.title}</h3>
-              <p>{s.text}</p>
-            </div>
-          ))}
+      {/* What we do */}
+      <section id="services" className="bv-section bv-section-soft bv-divider">
+        <div className="bv-wrap">
+          <div className="bv-heading">
+            <span className="bv-eyebrow">WHAT WE DO</span>
+            <h2 className="bv-serif bv-h2">From sourcing to delivery.</h2>
+          </div>
+          <div className="bv-grid">
+            {SERVICES.map((s) => (
+              <div key={s.n} className="bv-card">
+                <span className="bv-serif bv-num">{s.n}</span>
+                <h3>{s.title}</h3>
+                <p>{s.text}</p>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
+      {/* Request access */}
       <section id="access" className="bv-wrap bv-section bv-split">
         <div className="bv-col-left bv-access-intro">
           <span className="bv-eyebrow">REQUEST ACCESS</span>
@@ -164,6 +215,7 @@ export default function Landing() {
         </div>
       </section>
 
+      {/* Footer */}
       <footer className="bv-footer">
         <div className="bv-wrap bv-footer-inner">
           <span>© {new Date().getFullYear()} Brandville Vault · brandvillevault.com</span>
