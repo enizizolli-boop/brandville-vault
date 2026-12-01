@@ -671,6 +671,14 @@ export default function DealerCatalog({ routeCategory }) {
                 </select>
               </div>
             )}
+            {lockedCategory !== 'Bags' && lockedCategory !== 'Jewellery' && (
+              <div className="drawer-section" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div className="drawer-label" style={{ marginBottom: 0 }}>Ready to Ship</div>
+                <div onClick={() => setFilterReadyToShip(v => !v)} style={{ cursor: 'pointer', width: 30, height: 16, borderRadius: 8, background: filterReadyToShip ? '#b8965a' : '#d8d4ce', position: 'relative', transition: 'background 0.2s', flexShrink: 0 }}>
+                  <div style={{ position: 'absolute', top: 2, left: filterReadyToShip ? 14 : 2, width: 12, height: 12, borderRadius: '50%', background: '#fff', transition: 'left 0.2s', boxShadow: '0 1px 2px rgba(0,0,0,0.2)' }} />
+                </div>
+              </div>
+            )}
             <button className="drawer-apply" onClick={() => setDrawerOpen(false)}>Apply Filters</button>
           </div>
         </div>
