@@ -14,8 +14,8 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
 
-  // API key check — accept via header or query param
-  const apiKey = req.headers['x-api-key'] || req.query.key;
+  // API key check — header only (x-api-key)
+  const apiKey = req.headers['x-api-key'];
   if (!process.env.INVENTORY_API_KEY || apiKey !== process.env.INVENTORY_API_KEY) {
     return res.status(401).json({ error: 'Invalid or missing API key' });
   }
