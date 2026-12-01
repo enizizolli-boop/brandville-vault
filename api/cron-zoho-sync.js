@@ -310,6 +310,7 @@ function mapZohoItem(item) {
     status: 'available',
     category: 'Watches',
     notes,
+    zoho_last_modified_time: item.last_modified_time || null,
   };
 }
 
@@ -466,6 +467,7 @@ export default async function handler(req, res) {
           const productId = idMap[String(item.item_id)];
           if (!productId) continue;
           imagesAdded += await syncGalleryImages(accessToken, item.item_id, productId, true);
+          await supabase.from('products').update({ zoho_images_synced_at: new Date().toISOString() }).eq('id', productId);
           await new Promise(r => setTimeout(r, 1500));
         }
 
@@ -480,8 +482,45 @@ export default async function handler(req, res) {
           const productId = idMap[String(item.item_id)];
           if (!productId) continue;
           imagesAdded += await syncGalleryImages(accessToken, item.item_id, productId, false);
+          await supabase.from('products').update({ zoho_images_synced_at: new Date().toISOString() }).eq('id', productId);
           await new Promise(r => setTimeout(r, 1500));
         }
+
+        // Stale image refresh: items whose Zoho data changed after their images were last synced
+        // Uses zoho_last_modified_time (free from list API) vs zoho_images_synced_at — no extra Zoho calls for detection
+        try {
+          const { data: staleImgCandidates } = await supabase
+            .from('products')
+            .select('id, zoho_item_id, zoho_last_modified_time, zoho_images_synced_at')
+            .eq('source', 'zoho')
+            .eq('status', 'available')
+            .not('zoho_last_modified_time', 'is', null)
+            .order('zoho_last_modified_time', { ascending: false })
+            .limit(100);
+
+          if (staleImgCandidates && staleImgCandidates.length > 0) {
+            const { data: hasImgRows } = await supabase
+              .from('product_images')
+              .select('product_id')
+              .in('product_id', staleImgCandidates.map(r => r.id))
+              .limit(5000);
+            const hasImgSet = new Set((hasImgRows || []).map(r => r.product_id));
+
+            const toRefresh = staleImgCandidates
+              .filter(r => {
+                if (!hasImgSet.has(r.id)) return false; // no images yet — handled by backfill above
+                if (!r.zoho_images_synced_at) return true; // has images but never marked as synced
+                return new Date(r.zoho_last_modified_time) > new Date(r.zoho_images_synced_at);
+              })
+              .slice(0, 3);
+
+            for (const row of toRefresh) {
+              imagesAdded += await syncGalleryImages(accessToken, row.zoho_item_id, row.id, true);
+              await supabase.from('products').update({ zoho_images_synced_at: new Date().toISOString() }).eq('id', row.id);
+              await new Promise(r => setTimeout(r, 1500));
+            }
+          }
+        } catch (e) { console.error('Stale image refresh error:', e); }
       }
     }
 
@@ -496,6 +535,7 @@ export default async function handler(req, res) {
         const toFill = imgCandidates.filter(r => !withImgSet.has(r.id)).slice(0, 3);
         for (const row of toFill) {
           imagesAdded += await syncGalleryImages(accessToken, row.zoho_item_id, row.id, false);
+          await supabase.from('products').update({ zoho_images_synced_at: new Date().toISOString() }).eq('id', row.id);
           await new Promise(r => setTimeout(r, 1500));
         }
       }
