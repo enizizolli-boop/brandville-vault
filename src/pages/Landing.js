@@ -24,7 +24,7 @@ const TRUST_BADGES = [
 const SERVICES = [
   { n: "01", title: "Watches", text: "Pre-owned timepieces from the leading Swiss and independent houses, checked and documented." },
   { n: "02", title: "Bags & jewelry", text: "Iconic handbags and fine jewelry, with condition and accessories stated clearly on every piece." },
-  { n: "03", title: "Sourcing on request", text: "Looking for a specific reference? Tell us — our network finds it, often before it hits the market." },
+  { n: "03", title: "Sourcing on request", text: "Looking for a specific reference? Tell us. Our network finds it, often before it hits the market." },
   { n: "04", title: "Consignment & trade", text: "Sell or consign through us, or join as a dealer partner with your own listings in the Vault." },
 ];
 
@@ -124,7 +124,7 @@ export default function Landing() {
             clients and trade partners.
           </p>
           <p>
-            The Vault is where our full inventory lives — including pieces that never reach public
+            The Vault is where our full inventory lives, including pieces that never reach public
             channels. We keep it private to protect our clients, our sources and the discretion
             high-value trades require.
           </p>
