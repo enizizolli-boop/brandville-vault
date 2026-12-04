@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { fetchTiranaTemplateIds } from './_jewelleryTirana.js';
 
 // Vercel Pro: allow up to 300 seconds for this function
 export const config = { maxDuration: 300 };
@@ -347,6 +348,12 @@ export default async function handler(req, res) {
     try { reservedIds = await fetchReservedTemplateIds(); }
     catch (e) { console.error('fetchReservedTemplateIds error:', e.message); }
 
+    // Jewellery in the AL/Tirana shop is not shown (see _jewelleryTirana.js). null when the
+    // lookup fails: no piece is then restored to available, and no new piece is added in this run.
+    let tiranaIds = null;
+    try { tiranaIds = await fetchTiranaTemplateIds(); }
+    catch (e) { console.error('fetchTiranaTemplateIds error:', e.message); }
+
     // Fetch brand from Odoo attribute (no hardcoded map needed)
     const brandMap = (await fetchBrandMap(allOdooItems.map(i => i.id))) || {};
     // "Comes with" + "Extras" (null when the lookup fails: the delivery columns are then left as they are)
@@ -418,7 +425,9 @@ export default async function handler(req, res) {
         // Exception: a consignment piece (order not fully invoiced) stays available. After the full invoice it counts as sold again.
         // Also sold: reserved for a client on a confirmed sales order (see fetchReservedTemplateIds).
         const isReserved = reservedIds ? reservedIds.has(item.id) : false;
-        const isSold = (item.virtual_available == null || item.virtual_available <= 0 || isReserved) && !isConsignment;
+        // Also sold (hidden): in the AL/Tirana shop.
+        const inTirana = tiranaIds ? tiranaIds.has(item.id) : false;
+        const isSold = (item.virtual_available == null || item.virtual_available <= 0 || isReserved || inTirana) && !isConsignment;
 
         const mapped = {
           subcategory: jewelleryType,
@@ -432,7 +441,7 @@ export default async function handler(req, res) {
           ...(consignmentIds ? { is_consignment: isConsignment } : {}),
           condition: item.x_studio_condition || 'Pre-owned',
           ...deliveryFields(deliveryMap, item.id),
-          ...(isSold ? { status: 'sold' } : currentStatus === 'sold' ? (reservedIds ? { status: 'available' } : {}) : isExisting ? {} : { status: 'available' }),
+          ...(isSold ? { status: 'sold' } : currentStatus === 'sold' ? (reservedIds && tiranaIds ? { status: 'available' } : {}) : isExisting ? {} : { status: 'available' }),
           category: 'Jewellery',
           notes: item.description_sale && typeof item.description_sale === 'string' ? item.description_sale.trim() || null : null,
         };
@@ -446,7 +455,7 @@ export default async function handler(req, res) {
           updated++;
         } else {
           // Don't insert brand-new products that are already sold — only add available items
-          if (isSold) continue;
+          if (isSold || !tiranaIds) continue;
           const { data: inserted, error } = await writeProduct(() => supabase.from('products').insert(mapped).select('id').single(),
             m => supabase.from('products').insert(m).select('id').single(), mapped, item);
           if (error) continue;
@@ -472,7 +481,7 @@ export default async function handler(req, res) {
     await supabase.from('sync_log').upsert({
       key: 'sync_odoo_jewellery',
       last_sync_at: new Date().toISOString(),
-      result: { added, updated, removed, images_added: imagesAdded, total: totalCount, start_offset: startOffset, next_offset: nextOffset, elapsed_seconds: elapsed, delivery_lookup: deliveryMap ? 'ok' : 'failed', reserved_lookup: reservedIds ? 'ok' : 'failed', reserved_count: reservedIds ? reservedIds.size : undefined,scope_rejected: scopeRejected, error_count: writeErrors.length, errors: writeErrors.length ? writeErrors : undefined },
+      result: { added, updated, removed, images_added: imagesAdded, total: totalCount, start_offset: startOffset, next_offset: nextOffset, elapsed_seconds: elapsed, delivery_lookup: deliveryMap ? 'ok' : 'failed', reserved_lookup: reservedIds ? 'ok' : 'failed', reserved_count: reservedIds ? reservedIds.size : undefined, tirana_lookup: tiranaIds ? 'ok' : 'failed', tirana_count: tiranaIds ? tiranaIds.size : undefined,scope_rejected: scopeRejected, error_count: writeErrors.length, errors: writeErrors.length ? writeErrors : undefined },
     });
     return res.status(200).json({ success: true, added, updated, removed, images_added: imagesAdded, total: totalCount, elapsed_seconds: elapsed });
 

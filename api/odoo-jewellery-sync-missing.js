@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { fetchTiranaTemplateIds } from './_jewelleryTirana.js';
 import { createHash } from 'crypto';
 import sharp from 'sharp';
 
@@ -505,6 +506,15 @@ export default async function handler(req, res) {
       try { reservedIds = await fetchReservedTemplateIds(); }
       catch (e) { console.error('fetchReservedTemplateIds error:', e.message); }
     }
+    // A brand-new piece in the AL/Tirana shop is added as sold (hidden, see _jewelleryTirana.js).
+    // If this lookup fails, new pieces are added as sold too; the status jobs make them available within 15 minutes.
+    const newIds = toProcess.filter(n => !n.db_row_id).map(n => n.odoo_id);
+    let tiranaIds = new Set();
+    let tiranaOk = true;
+    if (newIds.length) {
+      try { tiranaIds = await fetchTiranaTemplateIds(newIds); }
+      catch (e) { tiranaOk = false; console.error('fetchTiranaTemplateIds error:', e.message); }
+    }
     const errors = [];
 
     for (const n of toProcess) {
@@ -548,7 +558,7 @@ export default async function handler(req, res) {
         category: 'Jewellery',
         notes: n.description_sale && typeof n.description_sale === 'string' && n.description_sale.trim() ? n.description_sale.trim() : null,
         // Only set status on brand-new rows; leave existing status alone.
-        ...(n.db_row_id ? {} : { status: reservedIds.has(n.odoo_id) ? 'sold' : 'available' }),
+        ...(n.db_row_id ? {} : { status: reservedIds.has(n.odoo_id) || tiranaIds.has(n.odoo_id) || !tiranaOk ? 'sold' : 'available' }),
       };
 
       const write = m => supabase.from('products').upsert(m, { onConflict: 'odoo_product_id' }).select('id').single();

@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { fetchTiranaTemplateIds } from './_jewelleryTirana.js';
 
 const supabase = createClient(
   process.env.SUPABASE_URL || process.env.REACT_APP_SUPABASE_URL,
@@ -31,6 +32,19 @@ export default async function handler(req, res) {
     }
 
     if (!newStatus) return res.status(200).json({ message: 'No action taken' });
+
+    // Jewellery in the AL/Tirana shop stays hidden (see _jewelleryTirana.js): it is not set
+    // back to available here. If the lookup fails, it is left as it is; the status jobs correct it within 15 minutes.
+    if (newStatus === 'available') {
+      const { data: jewellery } = await supabase.from('products').select('id')
+        .eq('odoo_product_id', String(productId)).eq('source', 'odoo').eq('category', 'Jewellery').limit(1);
+      if (jewellery && jewellery.length) {
+        let held;
+        try { held = (await fetchTiranaTemplateIds([productId])).has(Number(productId)); }
+        catch (e) { console.error('fetchTiranaTemplateIds error:', e.message); held = true; }
+        if (held) return res.status(200).json({ message: 'No action taken: jewellery in the Tirana shop' });
+      }
+    }
 
     const { error } = await supabase
       .from('products')

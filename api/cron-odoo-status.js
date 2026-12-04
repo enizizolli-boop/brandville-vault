@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { fetchTiranaTemplateIds } from './_jewelleryTirana.js';
 
 const supabase = createClient(
   process.env.SUPABASE_URL || process.env.REACT_APP_SUPABASE_URL,
@@ -224,6 +225,11 @@ export default async function handler(req, res) {
       let reservedIds = null;
       try { reservedIds = await fetchReservedTemplateIds(); }
       catch (e) { console.error('fetchReservedTemplateIds error:', e.message); }
+      // In the AL/Tirana shop: not shown (see _jewelleryTirana.js).
+      // null when the lookup fails: then nothing is restored to available.
+      let tiranaIds = null;
+      try { tiranaIds = await fetchTiranaTemplateIds(); }
+      catch (e) { console.error('fetchTiranaTemplateIds error:', e.message); }
 
       // Safety guard: if Odoo returned nothing (timeout/error), skip entirely —
       // an empty qtyMap would mark every item as sold (qty === undefined → isSold)
@@ -237,12 +243,13 @@ export default async function handler(req, res) {
           // null = Odoo returned the item but the quantity could not be read: leave the status alone
           if (qty === null) continue;
           const isReserved = reservedIds ? reservedIds.has(parseInt(item.odoo_product_id)) : false;
-          const isSold = qty === undefined || qty <= 0 || isReserved;
+          const inTirana = tiranaIds ? tiranaIds.has(parseInt(item.odoo_product_id)) : false;
+          const isSold = qty === undefined || qty <= 0 || isReserved || inTirana;
 
           if (isSold && item.status !== 'sold') {
             await supabase.from('products').update({ status: 'sold' }).eq('id', item.id);
             jewelleryMarkedSold++;
-          } else if (!isSold && item.status === 'sold' && reservedIds) {
+          } else if (!isSold && item.status === 'sold' && reservedIds && tiranaIds) {
             await supabase.from('products').update({ status: 'available' }).eq('id', item.id);
             jewelleryMarkedAvailable++;
           }

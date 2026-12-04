@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { fetchTiranaTemplateIds } from './_jewelleryTirana.js';
 
 const supabase = createClient(
   process.env.SUPABASE_URL || process.env.REACT_APP_SUPABASE_URL,
@@ -256,6 +257,12 @@ export default async function handler(req, res) {
     // Fetch brand from Odoo attribute for this batch
     const brandMap = await fetchBrandMap(items.map(i => i.id));
 
+    // In the AL/Tirana shop: not shown (see _jewelleryTirana.js). null when the lookup
+    // fails: then no piece is restored to available and no new piece is added in this batch.
+    let tiranaIds = null;
+    try { tiranaIds = await fetchTiranaTemplateIds(items.map(i => i.id)); }
+    catch (e) { console.error('fetchTiranaTemplateIds error:', e.message); }
+
     for (const item of items) {
       // brand_id is a Many2one → [id, 'Brand Name'] or false
       const brand = (Array.isArray(item.brand_id) ? item.brand_id[1] : null)
@@ -270,7 +277,9 @@ export default async function handler(req, res) {
       const qtyForecast = item.virtual_available != null ? item.virtual_available : null;
       const isSold = soldTemplateIds.has(item.id) ||
         (qtyOnHand !== null && qtyOnHand <= 0) ||
-        (qtyForecast !== null && qtyForecast <= 0);
+        (qtyForecast !== null && qtyForecast <= 0) ||
+        (tiranaIds ? tiranaIds.has(item.id) : false);
+      if (!isExisting && !isSold && !tiranaIds) continue;
 
       // Derive jewellery_type from Odoo sub-category name, not from product name keywords
       // categ_id is returned as [id, 'Category Name']
@@ -298,7 +307,7 @@ export default async function handler(req, res) {
         b2c_price_eur: item.list_price > 0 ? item.list_price : null,
         condition: item.x_studio_condition || 'Pre-owned',
         // Always set status: sold if on active order, available if order was cancelled (was sold → now free), skip if reserved
-        ...(isSold ? { status: 'sold' } : currentStatus === 'sold' ? { status: 'available' } : isExisting ? {} : { status: 'available' }),
+        ...(isSold ? { status: 'sold' } : currentStatus === 'sold' ? (tiranaIds ? { status: 'available' } : {}) : isExisting ? {} : { status: 'available' }),
         category: 'Jewellery',
         notes: item.description_sale && item.description_sale.trim() ? item.description_sale.trim() : null,
       };

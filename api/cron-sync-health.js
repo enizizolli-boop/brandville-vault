@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { fetchTiranaTemplateIds } from './_jewelleryTirana.js';
 
 // Daily (06:00 UTC, see vercel.json), read-only health check of the Odoo -> Vault syncs. It changes nothing: it compares Odoo with Supabase and
 // records what does not match in sync_log (key sync_health), so problems are found before dealers see them.
@@ -267,7 +268,11 @@ async function checkJewellery(add) {
   let reserved = new Set();
   try { reserved = await fetchReservedTemplateIds(); }
   catch (e) { add('warn', `jewellery: could not read reserved pieces (confirmed sales orders) from Odoo: ${e.message}`); }
-  const forSale = new Set(all.filter(t => t.virtual_available > 0 && !reserved.has(t.id)).map(t => String(t.id)));
+  // Not for sale in the Vault either: in the AL/Tirana shop (see _jewelleryTirana.js).
+  let tirana = new Set();
+  try { tirana = await fetchTiranaTemplateIds(); }
+  catch (e) { add('warn', `jewellery: could not read pieces in the Tirana shop from Odoo: ${e.message}`); }
+  const forSale = new Set(all.filter(t => t.virtual_available > 0 && !reserved.has(t.id) && !tirana.has(t.id)).map(t => String(t.id)));
   const sku = Object.fromEntries(all.map(t => [String(t.id), t.default_code]));
   const vault = await allRows(() => supabase.from('products').select('id, odoo_product_id, reference, status, is_consignment, jewellery_comes_with, jewellery_extras, jewellery_extras_visible')
     .eq('source', 'odoo').eq('category', 'Jewellery').order('id'));
@@ -276,7 +281,7 @@ async function checkJewellery(add) {
 
   // Consignment pieces stay visible on purpose whatever the stock (see cron-odoo-full-sync.js).
   const shownNotForSale = visible.filter(r => !forSale.has(r.odoo_product_id) && !r.is_consignment);
-  if (shownNotForSale.length) add('warn', `jewellery: ${shownNotForSale.length} shown in the Vault but sold or gone in Odoo`, shownNotForSale.map(r => r.reference));
+  if (shownNotForSale.length) add('warn', `jewellery: ${shownNotForSale.length} shown in the Vault but sold, gone, in the Tirana shop in Odoo`, shownNotForSale.map(r => r.reference));
   const forSaleNotShown = [...forSale].filter(id => !visibleIds.has(id));
   if (forSaleNotShown.length) add('warn', `jewellery: ${forSaleNotShown.length} for sale in Odoo but not shown in the Vault`, forSaleNotShown.map(id => sku[id]));
 
