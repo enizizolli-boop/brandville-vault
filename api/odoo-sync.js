@@ -1,5 +1,4 @@
 import { createClient } from '@supabase/supabase-js';
-import { toJpeg } from './_imageUtils.js';
 
 const supabase = createClient(
   process.env.SUPABASE_URL || process.env.REACT_APP_SUPABASE_URL,
@@ -125,30 +124,6 @@ function parseVal(raw) {
   return null;
 }
 
-async function odooReadProductImages(productTmplIds) {
-  if (!productTmplIds.length) return [];
-  const idsXml = productTmplIds.map(id => `<value><int>${id}</int></value>`).join('');
-  const domainXml = `<value><array><data><value><string>product_tmpl_id</string></value><value><string>in</string></value><value><array><data>${idsXml}</data></array></value></data></array></value>`;
-  const body = `<?xml version="1.0"?><methodCall><methodName>execute_kw</methodName><params>` +
-    `<param><value><string>${ODOO_DB}</string></value></param>` +
-    `<param><value><int>${ODOO_UID}</int></value></param>` +
-    `<param><value><string>${ODOO_API_KEY}</string></value></param>` +
-    `<param><value><string>product.image</string></value></param>` +
-    `<param><value><string>search_read</string></value></param>` +
-    `<param><value><array><data><value><array><data>${domainXml}</data></array></value></data></array></value></param>` +
-    `<param><value><struct>` +
-    `<member><name>fields</name><value><array><data><value><string>product_tmpl_id</string></value><value><string>image_1920</string></value><value><string>sequence</string></value></data></array></value></member>` +
-    `<member><name>limit</name><value><int>500</int></value></member>` +
-    `</struct></value></param></params></methodCall>`;
-  const res = await fetch(ODOO_URL + '/xmlrpc/2/object', {
-    method: 'POST', headers: { 'Content-Type': 'text/xml' }, body
-  });
-  const text = await res.text();
-  if (text.includes('<fault>')) { console.error('Extra images fault:', text.substring(0, 300)); return []; }
-  return parseItems(text);
-}
-
-
 async function fetchSoldProductTemplateIds() {
   // Returns a Set of product.template IDs on any non-cancelled sale order (draft or confirmed).
   // Two-step: sale.order.line → product.product → product.template (works across all Odoo versions).
@@ -262,7 +237,7 @@ export default async function handler(req, res) {
   try {
     const domain = [['active', '=', true], ['categ_id', 'child_of', JEWELRY_CATEG_ID], ['qty_available', '>', 0]];
     const totalCount = await odooCount(domain);
-    const items = await odooRead(domain, ['id', 'name', 'default_code', 'list_price', 'x_b2b_price', 'description_sale', 'image_1920', 'qty_available', 'virtual_available', 'categ_id', 'x_studio_condition', 'brand_id'], batch_size, offset);
+    const items = await odooRead(domain, ['id', 'name', 'default_code', 'list_price', 'x_b2b_price', 'description_sale', 'qty_available', 'virtual_available', 'categ_id', 'x_studio_condition', 'brand_id'], batch_size, offset);
 
     // Fetch all product template IDs currently on any non-cancelled sale order (draft or confirmed).
     // These are definitively sold regardless of qty_available.
@@ -274,21 +249,6 @@ export default async function handler(req, res) {
     const { data: existing } = await supabase.from('products').select('id, odoo_product_id, status').eq('source', 'odoo').in('odoo_product_id', odooIds);
     const existingMap = {};
     (existing || []).forEach(i => { existingMap[i.odoo_product_id] = { id: i.id, status: i.status }; });
-
-    // Fetch extra product images for all items in this batch
-    const extraImagesMap = {};
-    try {
-      const extraImgs = await odooReadProductImages(items.map(i => i.id));
-      for (const img of extraImgs) {
-        const tmplId = String(Array.isArray(img.product_tmpl_id) ? img.product_tmpl_id[0] : img.product_tmpl_id);
-        if (!extraImagesMap[tmplId]) extraImagesMap[tmplId] = [];
-        extraImagesMap[tmplId].push(img);
-      }
-      // Sort extra images by sequence
-      for (const key of Object.keys(extraImagesMap)) {
-        extraImagesMap[key].sort((a, b) => (a.sequence || 0) - (b.sequence || 0));
-      }
-    } catch (e) { console.error('Extra images fetch error:', e); }
 
     let added = 0, updated = 0, imagesAdded = 0;
     const errors = [];
@@ -346,47 +306,12 @@ export default async function handler(req, res) {
       const { data: upserted, error } = await supabase.from('products').upsert(mapped, { onConflict: 'odoo_product_id' }).select('id').single();
       if (error) { errors.push({ item: mapped.odoo_product_id, error: error.message }); continue; }
 
-      const watchId = upserted?.id || existingMap[mapped.odoo_product_id];
       isExisting ? updated++ : added++;
 
 
-      if (watchId) {
-        await supabase.from('product_images').delete().eq('product_id', watchId);
-        let position = 0;
-
-        // Primary image
-        if (item.image_1920 && item.image_1920 !== false) {
-          try {
-            const buffer = await toJpeg(Buffer.from(item.image_1920, 'base64'));
-            const path = watchId + '/odoo_primary.jpg';
-            const { error: upErr } = await supabase.storage.from('watch-images').upload(path, buffer, { contentType: 'image/jpeg', upsert: true });
-            if (!upErr) {
-              const { data: { publicUrl } } = supabase.storage.from('watch-images').getPublicUrl(path);
-              await supabase.from('product_images').insert({ product_id: watchId, url: publicUrl, position });
-              position++;
-              imagesAdded++;
-            }
-          } catch (e) { console.error('primary img err', e); }
-        }
-
-        // Extra product media images
-        const extras = extraImagesMap[String(item.id)] || [];
-        for (let i = 0; i < extras.length; i++) {
-          const extraImg = extras[i];
-          if (!extraImg.image_1920 || extraImg.image_1920 === false) continue;
-          try {
-            const buffer = await toJpeg(Buffer.from(extraImg.image_1920, 'base64'));
-            const path = watchId + '/odoo_extra_' + i + '.jpg';
-            const { error: upErr } = await supabase.storage.from('watch-images').upload(path, buffer, { contentType: 'image/jpeg', upsert: true });
-            if (!upErr) {
-              const { data: { publicUrl } } = supabase.storage.from('watch-images').getPublicUrl(path);
-              await supabase.from('product_images').insert({ product_id: watchId, url: publicUrl, position });
-              position++;
-              imagesAdded++;
-            }
-          } catch (e) { console.error('extra img err', e); }
-        }
-      }
+      // Photos are not handled here: odoo-jewellery-sync-missing.js (every 10 min) keeps every piece's photos identical
+      // to Odoo. This button used to delete all photos and re-add them under names without a fingerprint, which the
+      // photo sync could not recognise, so every photo ended up in the Vault twice.
     }
 
     const nextOffset = offset + batch_size;

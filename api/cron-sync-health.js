@@ -135,10 +135,16 @@ async function comparePhotos(ids, rowByOdoo) {
   const eCk = await checksums('product.image', extras.map(e => e.id));
   const dbIds = ids.map(id => rowByOdoo[String(id)]?.id).filter(Boolean);
   const keysBy = {};
+  const hasAny = new Set();
   for (let i = 0; i < dbIds.length; i += 100) {
     const imgs = await allRows(() => supabase.from('product_images').select('product_id, url, position, id')
       .in('product_id', dbIds.slice(i, i + 100)).order('product_id').order('position').order('id'));
-    for (const r of imgs) (keysBy[r.product_id] ||= []).push(urlKey(r.url));
+    for (const r of imgs) {
+      // Photos added by hand in the Vault are kept by the jewellery photo sync and are not compared with Odoo.
+      hasAny.add(r.product_id);
+      if (!/\/odoo_(?:primary|extra)(?:_\d+|_[0-9a-f]{40})?\.(?:jpg|png|webp)(?:\?|$)/.test(String(r.url))) continue;
+      (keysBy[r.product_id] ||= []).push(urlKey(r.url));
+    }
   }
   const out = { wrong: [], oldNames: [], noPhotos: [] };
   for (const id of ids) {
@@ -148,7 +154,8 @@ async function comparePhotos(ids, rowByOdoo) {
     if (pCk[id]) expected.push(pCk[id]);
     for (const e of (extrasBy[id] || []).sort(byOdooOrder)) { const ck = eCk[e.id]; if (ck && !expected.includes(ck)) expected.push(ck); }
     const got = keysBy[row.id] || [];
-    if (got.length === 0) out.noPhotos.push(String(id));
+    if (!hasAny.has(row.id)) out.noPhotos.push(String(id));
+    else if (got.length === 0 && expected.length === 0) continue;
     else if (sameList(got, expected)) continue;
     else if (got.length === expected.length && got.includes(null)) out.oldNames.push(String(id));
     else out.wrong.push([String(id), got.length, expected.length]);
