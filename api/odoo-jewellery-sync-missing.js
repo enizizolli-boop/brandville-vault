@@ -338,8 +338,6 @@ export default async function handler(req, res) {
   const limit = parseInt(req.query?.limit || '10');
   const dryRun = req.query?.dry_run === '1';
   const onlySku = req.query?.sku || null;
-  // Manual one-off clean-up: also fix the photos of sold pieces (archived in Odoo too). Never used by the cron.
-  const includeSold = req.query?.include_sold === '1';
 
   try {
     // 1. List eligible Odoo jewellery (metadata only, no image data).
@@ -370,7 +368,7 @@ export default async function handler(req, res) {
     for (let from = 0; ; from += 1000) {
       const { data: page, error: pageErr } = await supabase
         .from('products')
-        .select('id, odoo_product_id, status')
+        .select('id, odoo_product_id, status, is_consignment')
         .eq('source', 'odoo')
         .order('id')
         .range(from, from + 999);
@@ -379,16 +377,15 @@ export default async function handler(req, res) {
       if (page.length < 1000) break;
     }
     // Pieces the Vault shows as available but Odoo lists with no stock (e.g. consignment, or stock this login cannot
-    // see) are added too (their photos used to come from the full sync, which no longer handles photos). With
-    // include_sold=1, every other Vault piece as well. These are PHOTOS ONLY: they already have a Vault row, and
-    // their product data and status are never written here.
+    // see) are added too (their photos used to come from the full sync, which no longer handles photos). These are
+    // PHOTOS ONLY: they already have a Vault row, and their product data and status are never written here.
     {
       const listed = new Set(odooItems.map(i => String(i.id)));
-      const extraIds = dbProducts.filter(p => (includeSold || p.status === 'available') && p.odoo_product_id && !listed.has(String(p.odoo_product_id)))
+      const extraIds = dbProducts.filter(p => p.status === 'available' && p.odoo_product_id && !listed.has(String(p.odoo_product_id)))
         .map(p => parseInt(p.odoo_product_id)).filter(Number.isFinite);
       for (let i = 0; i < extraIds.length; i += 200) {
         const rows = await odooReadById('product.template', extraIds.slice(i, i + 200), [...TEMPLATE_FIELDS, 'active']);
-        for (const r of rows) if (includeSold || r.active !== false) odooItems.push({ ...r, _photosOnly: true });
+        for (const r of rows) if (r.active !== false) odooItems.push({ ...r, _photosOnly: true });
       }
     }
 
@@ -450,6 +447,9 @@ export default async function handler(req, res) {
       const expected = expectedByTmpl[item.id] || [];
       const dbRow = dbByOdooId.get(String(item.id));
       if (expected.length === 0) continue; // nothing to show yet / nothing to compare against
+      // Pieces sold in the Vault are never touched (photos or data), even when Odoo still lists stock (e.g. reserved for
+      // a client). Exception: consignment pieces, which are shown in the Vault's Consignment view although marked sold.
+      if (dbRow && dbRow.status === 'sold' && !dbRow.is_consignment) continue;
       const vault = dbRow ? (rowsByDbId.get(dbRow.id) || []) : [];
       const plan = planPhotos(vault, expected);
       if (dbRow && !plan.changed) continue;
@@ -649,11 +649,11 @@ export default async function handler(req, res) {
     };
     // Recorded so failures are visible (cron-sync-health reads it).
     if (errors.length) console.error('odoo-jewellery-sync-missing errors:', JSON.stringify(errors.slice(0, 20)));
-    if (!onlySku && !includeSold) await logRun({ ok: true, ...result });
+    if (!onlySku) await logRun({ ok: true, ...result });
     return res.status(200).json(result);
   } catch (err) {
     console.error('odoo-jewellery-sync-missing error:', err);
-    if (!dryRun && !onlySku && !includeSold) await logRun({ ok: false, error: err.message, elapsed_ms: Date.now() - startTime });
+    if (!dryRun && !onlySku) await logRun({ ok: false, error: err.message, elapsed_ms: Date.now() - startTime });
     return res.status(500).json({ error: err.message });
   }
 }
