@@ -154,9 +154,11 @@ async function comparePhotos(ids, rowByOdoo) {
     if (pCk[id]) expected.push(pCk[id]);
     for (const e of (extrasBy[id] || []).sort(byOdooOrder)) { const ck = eCk[e.id]; if (ck && !expected.includes(ck)) expected.push(ck); }
     const got = keysBy[row.id] || [];
+    // Same rule as odoo-jewellery-sync-missing.js: each Odoo photo once, nothing else from Odoo. The order is not
+    // compared (a main photo or order chosen in the Vault is kept by the sync).
+    const sameSet = got.length === expected.length && new Set(got).size === got.length && expected.every(ck => got.includes(ck));
     if (!hasAny.has(row.id)) out.noPhotos.push(String(id));
-    else if (got.length === 0 && expected.length === 0) continue;
-    else if (sameList(got, expected)) continue;
+    else if (sameSet) continue;
     else if (got.length === expected.length && got.includes(null)) out.oldNames.push(String(id));
     else out.wrong.push([String(id), got.length, expected.length]);
   }

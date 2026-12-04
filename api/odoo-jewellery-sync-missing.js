@@ -17,6 +17,29 @@ const urlKey = url => (String(url).match(/_([0-9a-f]{40})\.(?:jpg|png|webp)(?:\?
 // A photo that came from Odoo (any naming the Odoo jewellery jobs ever used). Anything else was added by hand in the
 // Vault and is never touched by this sync.
 const isOdooPhoto = url => /\/odoo_(?:primary|extra)(?:_\d+|_[0-9a-f]{40})?\.(?:jpg|png|webp)(?:\?|$)/.test(String(url));
+
+// What a piece's Vault photos should become, given its current Vault photos (in Vault order) and Odoo's photo
+// fingerprints (in Odoo order). Rules:
+//  - Removed: Odoo photos with an old file name (no fingerprint; each has a fingerprinted copy or gets one), the
+//    same Odoo photo a second time, and Odoo photos that are no longer in Odoo (replaced or deleted there).
+//  - Kept, in their current Vault order: everything else, i.e. each current Odoo photo once and every photo added by
+//    hand in the Vault. So a main photo or order chosen in the Vault is never undone.
+//  - Added: Odoo photos not in the Vault yet, in Odoo order, where the first removed Odoo photo was (a photo replaced
+//    in Odoo takes the old one's place), or at the end when nothing was removed.
+// Returns { keep: [row], missing: [fingerprint], insertAt, removed, changed }.
+function planPhotos(rows, expected) {
+  const want = new Set(expected), seen = new Set(), keep = [];
+  let insertAt = -1;
+  for (const r of rows) {
+    if (!isOdooPhoto(r.url)) { keep.push(r); continue; }
+    const k = urlKey(r.url);
+    if (k && want.has(k) && !seen.has(k)) { seen.add(k); keep.push(r); continue; }
+    if (insertAt < 0) insertAt = keep.length;
+  }
+  const missing = expected.filter(ck => !seen.has(ck));
+  const removed = rows.length - keep.length;
+  return { keep, missing, insertAt: insertAt < 0 ? keep.length : insertAt, removed, changed: removed > 0 || missing.length > 0 };
+}
 const sameList = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
 const byOdooOrder = (a, b) => (a.sequence || 0) - (b.sequence || 0) || a.id - b.id;
 // Path inside the watch-images bucket from a public address.
@@ -315,6 +338,8 @@ export default async function handler(req, res) {
   const limit = parseInt(req.query?.limit || '10');
   const dryRun = req.query?.dry_run === '1';
   const onlySku = req.query?.sku || null;
+  // Manual one-off clean-up: also fix the photos of sold pieces (archived in Odoo too). Never used by the cron.
+  const includeSold = req.query?.include_sold === '1';
 
   try {
     // 1. List eligible Odoo jewellery (metadata only, no image data).
@@ -354,15 +379,16 @@ export default async function handler(req, res) {
       if (page.length < 1000) break;
     }
     // Pieces the Vault shows as available but Odoo lists with no stock (e.g. consignment, or stock this login cannot
-    // see) are added too, for photos only: they already have a Vault row, so they are never inserted as new and their
-    // status is never changed here. (Their photos used to come from the full sync, which no longer handles photos.)
+    // see) are added too (their photos used to come from the full sync, which no longer handles photos). With
+    // include_sold=1, every other Vault piece as well. These are PHOTOS ONLY: they already have a Vault row, and
+    // their product data and status are never written here.
     {
       const listed = new Set(odooItems.map(i => String(i.id)));
-      const extraIds = dbProducts.filter(p => p.status === 'available' && p.odoo_product_id && !listed.has(String(p.odoo_product_id)))
+      const extraIds = dbProducts.filter(p => (includeSold || p.status === 'available') && p.odoo_product_id && !listed.has(String(p.odoo_product_id)))
         .map(p => parseInt(p.odoo_product_id)).filter(Number.isFinite);
       for (let i = 0; i < extraIds.length; i += 200) {
-        const rows = await odooReadById('product.template', extraIds.slice(i, i + 200), [...TEMPLATE_FIELDS, 'active', 'categ_id']);
-        odooItems.push(...rows.filter(r => r.active !== false));
+        const rows = await odooReadById('product.template', extraIds.slice(i, i + 200), [...TEMPLATE_FIELDS, 'active']);
+        for (const r of rows) if (includeSold || r.active !== false) odooItems.push({ ...r, _photosOnly: true });
       }
     }
 
@@ -399,7 +425,7 @@ export default async function handler(req, res) {
     // 4. The photos each piece has in the Vault, in order. Files are named after their fingerprint
     //    (older files odoo_primary.jpg / odoo_extra_N.jpg have none).
     const dbByOdooId = new Map(dbProducts.map(p => [String(p.odoo_product_id), p]));
-    const keysByDbId = new Map();
+    const rowsByDbId = new Map(); // Vault photo rows per piece, in Vault order
     const liveDbIds = odooItems.map(i => dbByOdooId.get(String(i.id))?.id).filter(Boolean);
     for (let i = 0; i < liveDbIds.length; i += 100) {
       for (let from = 0; ; from += 1000) {
@@ -408,16 +434,15 @@ export default async function handler(req, res) {
           .order('product_id').order('position').order('id').range(from, from + 999);
         if (imgErr) throw imgErr;
         for (const r of imgs) {
-          if (!isOdooPhoto(r.url)) continue; // photos added by hand are not compared with Odoo
-          if (!keysByDbId.has(r.product_id)) keysByDbId.set(r.product_id, []);
-          keysByDbId.get(r.product_id).push(urlKey(r.url));
+          if (!rowsByDbId.has(r.product_id)) rowsByDbId.set(r.product_id, []);
+          rowsByDbId.get(r.product_id).push(r);
         }
         if (imgs.length < 1000) break;
       }
     }
 
-    // 5. A piece needs work when it is not in the Vault yet, or its Odoo photos in the Vault differ from Odoo's in any
-    //    way (missing, duplicated, replaced in Odoo, reordered, or old file names without a fingerprint).
+    // 5. A piece needs work when it is not in the Vault yet, or planPhotos() would change its photos (Odoo photo missing,
+    //    duplicated, old file name, or replaced/removed in Odoo). The Vault ORDER alone never triggers work.
     //    If Odoo lists no photos at all, existing Vault photos are left alone (never wipe a piece on a failed lookup).
     const needs = [];
     for (const item of odooItems) {
@@ -425,14 +450,10 @@ export default async function handler(req, res) {
       const expected = expectedByTmpl[item.id] || [];
       const dbRow = dbByOdooId.get(String(item.id));
       if (expected.length === 0) continue; // nothing to show yet / nothing to compare against
-      const vault = dbRow ? (keysByDbId.get(dbRow.id) || []) : [];
-      if (dbRow && sameList(vault, expected)) continue;
-      const vaultSet = new Set(vault.filter(Boolean));
-      const reason = !dbRow ? 'new'
-        : expected.some(ck => !vaultSet.has(ck)) ? 'missing'
-        : vault.includes(null) || vault.length !== new Set(vault).size ? 'duplicates'
-        : vault.length !== expected.length ? 'removed_in_odoo'
-        : 'reordered';
+      const vault = dbRow ? (rowsByDbId.get(dbRow.id) || []) : [];
+      const plan = planPhotos(vault, expected);
+      if (dbRow && !plan.changed) continue;
+      const reason = !dbRow ? 'new' : plan.removed === 0 ? 'missing' : plan.missing.length === 0 ? 'duplicates' : 'replaced';
       needs.push({
         odoo_id: item.id,
         name: item.name,
@@ -445,14 +466,17 @@ export default async function handler(req, res) {
         brand_id: item.brand_id,
         x_studio_condition: item.x_studio_condition,
         db_image_count: vault.length,
+        remove_count: plan.removed,
+        add_count: plan.missing.length,
         odoo_image_count: expected.length,
         reason,
         db_row_id: dbRow?.id || null,
+        photos_only: !!item._photosOnly && !!dbRow,
       });
     }
     // New pieces first, then missing photos, then clean-ups. Shuffled within each group on every run, so a piece that
     // keeps failing can never block the queue.
-    const rank = { new: 0, missing: 1, duplicates: 2, removed_in_odoo: 2, reordered: 3 };
+    const rank = { new: 0, missing: 1, replaced: 1, duplicates: 2 };
     for (const n of needs) n._r = Math.random();
     needs.sort((a, b) => rank[a.reason] - rank[b.reason] || a._r - b._r);
 
@@ -464,7 +488,9 @@ export default async function handler(req, res) {
         total_db_jewellery: dbProducts.length,
         needs_sync_count: needs.length,
         by_reason: byReason,
-        sample: needs.slice(0, 20).map(n => `${n.default_code} ${n.reason} vault=${n.db_image_count} odoo=${n.odoo_image_count}`),
+        rows_to_remove: needs.reduce((a, n) => a + n.remove_count, 0),
+        photos_to_add: needs.reduce((a, n) => a + n.add_count, 0),
+        sample: needs.slice(0, 20).map(n => `${n.default_code} ${n.reason} vault=${n.db_image_count} odoo=${n.odoo_image_count} remove=${n.remove_count} add=${n.add_count}`),
       });
     }
 
@@ -503,6 +529,8 @@ export default async function handler(req, res) {
         continue;
       }
 
+      let productId = n.db_row_id;
+      if (!n.photos_only) {
       const categName = Array.isArray(n.categ_id) ? n.categ_id[1] : (typeof n.categ_id === 'string' ? n.categ_id : null);
       const subcategory = categName ? (JEWELLERY_TYPE_MAP[categName.toLowerCase()] || null) : null;
 
@@ -534,49 +562,45 @@ export default async function handler(req, res) {
       }
       if (upErr) { errors.push({ odoo_id: n.odoo_id, sku: n.default_code, stage: 'upsert', error: upErr.message }); continue; }
       upsertedRows++;
-      const productId = upserted.id;
+      productId = upserted.id;
+      }
 
       // Re-read the Vault photos (they may have changed since the plan) and stop if they already match.
       let { data: current, error: curErr } = await supabase.from('product_images')
         .select('id, url, position').eq('product_id', productId).order('position').order('id');
       if (curErr) { errors.push({ odoo_id: n.odoo_id, sku: n.default_code, stage: 'read_images', error: curErr.message }); continue; }
-      // Odoo photos in the Vault must be exactly Odoo's photos, in Odoo's order, each once. Photos added by hand in the
-      // Vault are kept, after the Odoo ones, in their current order.
-      const TEMP = 100000;
       // Leftovers of a swap that stopped halfway sit at temporary positions and would block the insert below.
       // The old photos are still there in that case, so they can go.
+      const TEMP = 1000000; // above the Vault admin upload's temporary positions (99999+)
       const leftovers = current.filter(i => i.position >= TEMP);
       if (leftovers.length) {
         const { error: lErr } = await supabase.from('product_images').delete().in('id', leftovers.map(i => i.id));
         if (lErr) { errors.push({ odoo_id: n.odoo_id, sku: n.default_code, stage: 'cleanup', error: lErr.message }); continue; }
         current = current.filter(i => i.position < TEMP);
       }
-      const odooRows = current.filter(i => isOdooPhoto(i.url));
-      const manualRows = current.filter(i => !isOdooPhoto(i.url));
-      if (sameList(odooRows.map(i => urlKey(i.url)), photos.map(p => p.ck))
-        && current.slice(0, odooRows.length).every(i => isOdooPhoto(i.url))) { itemsDone++; continue; }
+      // Same rules as the plan (see planPhotos), against the downloaded photos.
+      const plan = planPhotos(current, photos.map(p => p.ck));
+      if (!plan.changed) { itemsDone++; continue; }
 
-      // Build the new list. A photo already in the Vault (same fingerprint) is reused; others are uploaded under a file
-      // named after the fingerprint, so a changed photo never reuses an old (cached) address.
-      const urlByKey = new Map(odooRows.filter(i => urlKey(i.url)).map(i => [urlKey(i.url), i.url]));
-      const newUrls = [];
+      // Upload the Odoo photos not in the Vault yet, under a file named after the fingerprint (so a changed photo never
+      // reuses an old, cached address).
+      const addedUrls = [];
       let failed = false;
-      for (const p of photos) {
+      for (const ck of plan.missing) {
         // Stop before Vercel's 300 s limit: nothing has been removed yet, the next run redoes the piece.
         if (Date.now() - startTime > 285000) { errors.push({ odoo_id: n.odoo_id, sku: n.default_code, stage: 'timeout', error: 'stopped mid-piece near the time limit' }); failed = true; break; }
-        let url = urlByKey.get(p.ck);
-        if (!url) {
-          const buffer = await toJpeg(Buffer.from(p.b64, 'base64'));
-          const path = `${productId}/odoo_${p.primary ? 'primary' : 'extra'}_${p.ck}.jpg`;
-          const { error: upErr2 } = await supabase.storage.from('watch-images').upload(path, buffer, { contentType: 'image/jpeg', upsert: true });
-          if (upErr2) { errors.push({ odoo_id: n.odoo_id, sku: n.default_code, stage: 'upload', error: upErr2.message }); failed = true; break; }
-          url = supabase.storage.from('watch-images').getPublicUrl(path).data.publicUrl;
-          imagesAdded++;
-        }
-        newUrls.push(url);
+        const p = photos.find(x => x.ck === ck);
+        const buffer = await toJpeg(Buffer.from(p.b64, 'base64'));
+        const path = `${productId}/odoo_${p.primary ? 'primary' : 'extra'}_${p.ck}.jpg`;
+        const { error: upErr2 } = await supabase.storage.from('watch-images').upload(path, buffer, { contentType: 'image/jpeg', upsert: true });
+        if (upErr2) { errors.push({ odoo_id: n.odoo_id, sku: n.default_code, stage: 'upload', error: upErr2.message }); failed = true; break; }
+        addedUrls.push(supabase.storage.from('watch-images').getPublicUrl(path).data.publicUrl);
+        imagesAdded++;
       }
       if (failed) continue; // the old photos stay; the next run retries
-      newUrls.push(...manualRows.map(i => i.url));
+      const keptUrls = plan.keep.map(i => i.url);
+      const newUrls = [...keptUrls.slice(0, plan.insertAt), ...addedUrls, ...keptUrls.slice(plan.insertAt)];
+      const odooRows = current.filter(i => isOdooPhoto(i.url));
 
       // Swap: add the new rows first and only then remove the old ones, so the piece is never left without photos.
       // (product_id, position) is unique, so the new rows go in at temporary positions and move to 0, 1, 2 ... after
@@ -594,7 +618,7 @@ export default async function handler(req, res) {
           const { error: rmErr } = await supabase.storage.from('watch-images').remove(oldPaths);
           if (rmErr) console.error('odoo-jewellery-sync-missing: old photo files not removed (harmless, unused):', productId, rmErr.message);
         }
-        imagesRemoved += Math.max(0, current.length - newUrls.length); // net rows removed (duplicates, old photos)
+        imagesRemoved += plan.removed;
       }
       for (const row of [...inserted].sort((a, b) => a.position - b.position)) {
         const { error: posErr } = await supabase.from('product_images').update({ position: row.position - TEMP }).eq('id', row.id);
@@ -625,11 +649,11 @@ export default async function handler(req, res) {
     };
     // Recorded so failures are visible (cron-sync-health reads it).
     if (errors.length) console.error('odoo-jewellery-sync-missing errors:', JSON.stringify(errors.slice(0, 20)));
-    if (!onlySku) await logRun({ ok: true, ...result });
+    if (!onlySku && !includeSold) await logRun({ ok: true, ...result });
     return res.status(200).json(result);
   } catch (err) {
     console.error('odoo-jewellery-sync-missing error:', err);
-    if (!dryRun && !onlySku) await logRun({ ok: false, error: err.message, elapsed_ms: Date.now() - startTime });
+    if (!dryRun && !onlySku && !includeSold) await logRun({ ok: false, error: err.message, elapsed_ms: Date.now() - startTime });
     return res.status(500).json({ error: err.message });
   }
 }
