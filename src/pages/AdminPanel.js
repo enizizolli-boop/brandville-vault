@@ -253,7 +253,7 @@ export default function AdminPanel() {
 
   async function handleOdooSync() {
     setOdooSyncing(true); setOdooResult(null); setOdooError('')
-    const BATCH_SIZE = 5; let offset = 0; let totalAdded = 0, totalUpdated = 0, totalImages = 0, grandTotal = 0
+    const BATCH_SIZE = 5; let offset = 0; let totalAdded = 0, totalUpdated = 0, grandTotal = 0
     try {
       while (true) {
         let data = null; let lastError = null
@@ -264,10 +264,23 @@ export default function AdminPanel() {
           } catch (err) { lastError = err; await new Promise(r => setTimeout(r, 2000)) }
         }
         if (lastError) throw lastError
-        totalAdded += data.added || 0; totalUpdated += data.updated || 0; totalImages += data.images_added || 0; grandTotal = data.total || grandTotal
-        setOdooResult({ inProgress: !data.done, added: totalAdded, updated: totalUpdated, images_added: totalImages, processed: offset + (data.processed || 0), total: grandTotal })
+        totalAdded += data.added || 0; totalUpdated += data.updated || 0; grandTotal = data.total || grandTotal
+        setOdooResult({ inProgress: true, phase: 'Details', added: totalAdded, updated: totalUpdated, processed: offset + (data.processed || 0), total: grandTotal })
         if (data.done || !data.next_offset) break; offset = data.next_offset
       }
+      // Step 2: photos. Done by the jewellery photo sync (the same job the cron runs every 10 min), which keeps each piece's
+      // photos identical to Odoo without duplicates, keeps photos added by hand and the order set in the Vault, and never
+      // touches sold pieces. Runs in rounds of 20 pieces until nothing is left (or a round makes no progress).
+      let photosAdded = 0, photosRemoved = 0, photosDone = 0, photosTotal = null
+      for (let round = 0; round < 60; round++) {
+        const res = await fetch('/api/odoo-jewellery-sync-missing?limit=20')
+        const d = await res.json(); if (!res.ok) throw new Error(d.error || 'Photo sync failed')
+        photosAdded += d.images_added || 0; photosRemoved += d.images_removed || 0; photosDone += d.processed || 0
+        if (photosTotal == null) photosTotal = d.needs_sync_count || 0
+        setOdooResult({ inProgress: true, phase: 'Photos', processed: Math.min(photosDone, photosTotal), total: photosTotal })
+        if (!d.remaining || !d.processed) break
+      }
+      setOdooResult({ inProgress: false, added: totalAdded, updated: totalUpdated, images_added: photosAdded, images_removed: photosRemoved, processed: grandTotal, total: grandTotal })
       fetchStats()
     } catch (err) { setOdooError(err.message || 'Odoo sync failed.') }
     setOdooSyncing(false)
@@ -534,8 +547,8 @@ export default function AdminPanel() {
         </div>
         <div className="progress-label">
           {result.error ? `Error: ${result.error}` : result.inProgress
-            ? `${result.processed} / ${result.total} items${result.pct != null ? ` (${result.pct}%)` : ''}`
-            : `✓ Done — ${[result.added != null && `${result.added} added`, result.updated != null && `${result.updated} updated`, result.removed != null && `${result.removed} removed`, result.images_added != null && `${result.images_added} images`].filter(Boolean).join(' · ')}`
+            ? `${result.phase ? `${result.phase}: ` : ''}${result.processed} / ${result.total} items${result.pct != null ? ` (${result.pct}%)` : ''}`
+            : `✓ Done — ${[result.added != null && `${result.added} added`, result.updated != null && `${result.updated} updated`, result.removed != null && `${result.removed} removed`, result.images_added != null && `${result.images_added} images`, result.images_removed && `${result.images_removed} duplicate/old photos removed`].filter(Boolean).join(' · ')}`
           }
         </div>
       </div>
@@ -968,7 +981,7 @@ export default function AdminPanel() {
                 <InlineResult result={imagesResult} fallback={r => r.error ? `Error: ${r.error}` : r.inProgress ? `Fetching… ${r.processed} / ${r.total} · ${r.images_added} images` : `✓ Done — ${r.images_added} images added across ${r.total} items`} />
               </SyncCard>
 
-              <SyncCard icon="💎" title="Odoo" subtitle="Jewellery" logKey="sync_odoo_jewellery" description="Pulls all jewellery items from Odoo. Status is updated automatically every 15 minutes.">
+              <SyncCard icon="💎" title="Odoo" subtitle="Jewellery" logKey="sync_odoo_jewellery" description="Pulls all jewellery items from Odoo, then their photos (each Odoo photo once; photos added here and their order are kept; sold pieces are not touched). Runs automatically every 15 min (details) and 10 min (photos).">
                 <SyncResultBar result={odooResult} error={odooError} />
                 <SyncBtn onClick={handleOdooSync} disabled={odooSyncing || syncing} running={odooSyncing} label="↻ Sync Jewellery from Odoo" runningLabel="Syncing…" />
               </SyncCard>

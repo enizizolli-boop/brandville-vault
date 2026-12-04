@@ -292,7 +292,7 @@ export default async function handler(req, res) {
         source: 'odoo',
         brand,
         model: (item.name || '').trim(),
-        reference: item.default_code ? (item.default_code.match(/(\d+)$/) || [])[1] || item.default_code : null,
+        reference: item.default_code || null, // same as the full sync and photo sync (digits only made the jobs overwrite each other)
         price_eur: item.list_price || null,
         b2b_price_eur: item.x_b2b_price > 0 ? item.x_b2b_price : null,
         b2c_price_eur: item.list_price > 0 ? item.list_price : null,
