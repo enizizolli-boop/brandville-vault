@@ -415,7 +415,7 @@ export default function WatchDetail() {
   const b2bMain = currency === 'USD' && b2bUsd ? b2bUsd : b2bEurStr
   const b2bSecondary = currency === 'USD' ? (b2bUsd ? b2bEurStr : null) : b2bUsd
 
-  const canEdit = profile?.role === 'admin' || profile?.role === 'agent'
+  const canEdit = profile?.role === 'admin' || profile?.role === 'agent' || profile?.role === 'jewellery_agent'
 
   function handleBrandClick() {
     const route = watch.category === 'Jewellery' ? '/jewellery' : watch.category === 'Bags' ? '/bags' : '/watches'
