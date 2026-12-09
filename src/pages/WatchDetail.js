@@ -669,6 +669,10 @@ export default function WatchDetail() {
                 if (!isInternal && displayNotes && /^\d+\s*-\s*\S/.test(displayNotes.trim())) {
                   displayNotes = null
                 }
+                // Jewellery supplier notes are internal — never show to clients
+                if (!isInternal && watch.category === 'Jewellery') {
+                  displayNotes = null
+                }
                 return (
                   <div className="detail-meta" style={{ marginBottom: 24 }}>
                     <div className="detail-meta-row">

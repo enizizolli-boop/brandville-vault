@@ -1010,8 +1010,6 @@ export default function DealerCatalog({ routeCategory }) {
                         <div className="card-model">{w.model}</div>
                         {!w._isPreorder && <div className="card-ref">{cleanRef(w.reference) ? `Ref. ${cleanRef(w.reference)}` : '—'}</div>}
                         <div className="card-meta">
-                          {w.notes && <span className="card-year">{w.notes}</span>}
-                          {w.notes && shortenCond(w.condition) && <div className="card-dot" />}
                           {shortenCond(w.condition) && <span className="card-cond-pill">{shortenCond(w.condition)}</span>}
                           {w.scope_of_delivery && <span className="card-cond-pill" style={{ marginLeft: 4, background: 'var(--surface2)', color: 'var(--text-muted)', border: '1px solid var(--border-light)' }}>{w.scope_of_delivery}</span>}
                         </div>
