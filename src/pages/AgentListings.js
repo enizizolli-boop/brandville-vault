@@ -2854,33 +2854,36 @@ export default function AgentListings() {
 
         {/* Invite User — agent + admin */}
         {tab === 'invite' && ['agent', 'admin', 'jewellery_agent'].includes(profile?.role) && (
-          <div style={{ maxWidth: 480, paddingTop: 12 }}>
-            <h2 style={{ margin: '0 0 24px', fontSize: 20, fontWeight: 700 }}>Invite User</h2>
-            {inviteMsg && <div className="success-msg" style={{ marginBottom: 14 }}>{inviteMsg}</div>}
-            {inviteError && <div className="error-msg" style={{ marginBottom: 14 }}>{inviteError}</div>}
-            <form onSubmit={handleInvite} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--faint)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Full name</label>
-                <input type="text" value={inviteName} onChange={e => setInviteName(e.target.value)} placeholder="Jean Michel" style={{ width: '100%', boxSizing: 'border-box' }} />
+          <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 48, paddingBottom: 48 }}>
+            <div style={{ width: '100%', maxWidth: 480 }}>
+              <h2 style={{ margin: '0 0 8px', fontSize: 22, fontWeight: 700 }}>Invite User</h2>
+              <p style={{ margin: '0 0 32px', fontSize: 14, color: 'var(--faint)' }}>Send an invitation link to give someone access to Brandville Vault.</p>
+              {inviteMsg && <div className="success-msg" style={{ marginBottom: 20 }}>{inviteMsg}</div>}
+              {inviteError && <div className="error-msg" style={{ marginBottom: 20 }}>{inviteError}</div>}
+              <form onSubmit={handleInvite} style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--faint)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Full name</label>
+                  <input type="text" value={inviteName} onChange={e => setInviteName(e.target.value)} placeholder="Jean Michel" style={{ width: '100%', boxSizing: 'border-box' }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--faint)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Email address</label>
+                  <input type="email" value={inviteEmail} onChange={e => setInviteEmail(e.target.value)} placeholder="dealer@company.com" required style={{ width: '100%', boxSizing: 'border-box' }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--faint)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Role</label>
+                  <select value={inviteRole} onChange={e => setInviteRole(e.target.value)} style={{ width: '100%' }}>
+                    <option value="dealer">Dealer — browse catalog, reserve items</option>
+                    <option value="supplier">Watch Supplier — submit watch listings for review</option>
+                    <option value="jewellery_supplier">Jewellery Supplier — submit jewellery listings</option>
+                  </select>
+                </div>
+                <button type="submit" className="btn btn-dark btn-full" disabled={inviting} style={{ marginTop: 8, padding: '14px 0', fontSize: 15 }}>
+                  {inviting ? <span className="spinner" style={{ width: 16, height: 16 }} /> : 'Send invitation'}
+                </button>
+              </form>
+              <div style={{ marginTop: 20, padding: '14px 16px', background: 'var(--surface2)', borderRadius: 10, fontSize: 13, color: 'var(--faint)', lineHeight: 1.7 }}>
+                They'll receive an email with a link to set their password and access Brandville Vault immediately.
               </div>
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--faint)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Email address</label>
-                <input type="email" value={inviteEmail} onChange={e => setInviteEmail(e.target.value)} placeholder="dealer@company.com" required style={{ width: '100%', boxSizing: 'border-box' }} />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--faint)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Role</label>
-                <select value={inviteRole} onChange={e => setInviteRole(e.target.value)} style={{ width: '100%' }}>
-                  <option value="dealer">Dealer — browse catalog, reserve items</option>
-                  <option value="supplier">Watch Supplier — submit watch listings for review</option>
-                  <option value="jewellery_supplier">Jewellery Supplier — submit jewellery listings</option>
-                </select>
-              </div>
-              <button type="submit" className="btn btn-dark btn-full" disabled={inviting} style={{ marginTop: 4 }}>
-                {inviting ? <span className="spinner" style={{ width: 16, height: 16 }} /> : 'Send invitation'}
-              </button>
-            </form>
-            <div style={{ marginTop: 16, padding: '12px 14px', background: 'var(--surface2)', borderRadius: 10, fontSize: 12, color: 'var(--faint)', lineHeight: 1.6 }}>
-              They'll receive an email with a link to set their password and access Brandville Vault immediately.
             </div>
           </div>
         )}
