@@ -335,6 +335,9 @@ export default function AdminPanel() {
 
   async function assignAgent(supplierId, agentId) {
     await supabase.from('profiles').update({ assigned_agent_id: agentId || null }).eq('id', supplierId)
+  }
+  async function assignJewelleryAgent(supplierId, agentId) {
+    await supabase.from('profiles').update({ assigned_jewellery_agent_id: agentId || null }).eq('id', supplierId)
     fetchUsers()
   }
 
@@ -717,16 +720,33 @@ export default function AdminPanel() {
                           {u.email}{u.phone ? ` · ${u.phone}` : ''}
                         </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                        <span style={{ fontSize: 11, color: 'var(--faint)', whiteSpace: 'nowrap' }}>Managed by</span>
-                        <select
-                          value={u.assigned_agent_id || ''}
-                          onChange={e => assignAgent(u.id, e.target.value)}
-                          style={{ fontSize: 12, minWidth: 150 }}
-                        >
-                          <option value="">— Unassigned —</option>
-                          {agents.map(a => <option key={a.id} value={a.id}>{a.full_name}</option>)}
-                        </select>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, flexWrap: 'wrap' }}>
+                        {(u.role === 'supplier' || u.role === 'jewellery_supplier') && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span style={{ fontSize: 11, color: 'var(--faint)', whiteSpace: 'nowrap' }}>Watch agent</span>
+                            <select
+                              value={u.assigned_agent_id || ''}
+                              onChange={e => { assignAgent(u.id, e.target.value); u.assigned_agent_id = e.target.value; }}
+                              style={{ fontSize: 12, minWidth: 140 }}
+                            >
+                              <option value="">— Unassigned —</option>
+                              {agents.filter(a => a.role === 'agent').map(a => <option key={a.id} value={a.id}>{a.full_name}</option>)}
+                            </select>
+                          </div>
+                        )}
+                        {(u.role === 'jewellery_supplier' || u.role === 'supplier') && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span style={{ fontSize: 11, color: 'var(--faint)', whiteSpace: 'nowrap' }}>Jewellery agent</span>
+                            <select
+                              value={u.assigned_jewellery_agent_id || ''}
+                              onChange={e => { assignJewelleryAgent(u.id, e.target.value); u.assigned_jewellery_agent_id = e.target.value; }}
+                              style={{ fontSize: 12, minWidth: 140 }}
+                            >
+                              <option value="">— Unassigned —</option>
+                              {agents.filter(a => a.role === 'jewellery_agent').map(a => <option key={a.id} value={a.id}>{a.full_name}</option>)}
+                            </select>
+                          </div>
+                        )}
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
                         {(u.role === 'supplier' || u.role === 'jewellery_supplier') && <button className="btn btn-sm" onClick={() => changeRole(u.id, 'dealer')} style={{ fontSize: 11 }}>Make dealer</button>}

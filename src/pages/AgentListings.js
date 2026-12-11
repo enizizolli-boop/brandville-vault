@@ -561,7 +561,7 @@ export default function AgentListings() {
 
     if (profile?.role === 'jewellery_agent') {
       query = query.eq('category', 'Jewellery')
-      const { data: assigned } = await supabase.from('profiles').select('id').eq('assigned_agent_id', profile.id)
+      const { data: assigned } = await supabase.from('profiles').select('id').eq('assigned_jewellery_agent_id', profile.id)
       const ids = (assigned || []).map(s => s.id)
       if (ids.length === 0) { setSupplierListings([]); return }
       query = query.in('supplier_id', ids)
@@ -767,7 +767,7 @@ export default function AgentListings() {
       const res = await fetch('https://tulqgebsvpxgwocptnmy.supabase.co/functions/v1/send-invite', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${(await supabase.auth.getSession()).data.session?.access_token}` },
-        body: JSON.stringify({ email: inviteEmail, role: inviteRole, full_name: inviteName || inviteEmail.split('@')[0], invited_by: profile?.id }),
+        body: JSON.stringify({ email: inviteEmail, role: inviteRole, full_name: inviteName || inviteEmail.split('@')[0], invited_by: profile?.id, inviter_role: profile?.role }),
       })
       const result = await res.json()
       if (!res.ok) throw new Error(result.error || 'Invite failed')

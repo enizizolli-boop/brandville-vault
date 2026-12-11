@@ -11,7 +11,7 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const { email, role, full_name, invited_by } = await req.json()
+    const { email, role, full_name, invited_by, inviter_role } = await req.json()
 
     if (!email || !role) {
       return new Response(
@@ -34,10 +34,11 @@ Deno.serve(async (req) => {
 
     if (error) throw error
 
-    // Auto-assign the inviting agent to supplier roles
+    // Auto-assign the inviting agent to the correct field based on their role
     const newUserId = data.user?.id
     if (newUserId && invited_by && (role === 'supplier' || role === 'jewellery_supplier')) {
-      await supabase.from('profiles').update({ assigned_agent_id: invited_by }).eq('id', newUserId)
+      const field = inviter_role === 'jewellery_agent' ? 'assigned_jewellery_agent_id' : 'assigned_agent_id'
+      await supabase.from('profiles').update({ [field]: invited_by }).eq('id', newUserId)
     }
 
     return new Response(
