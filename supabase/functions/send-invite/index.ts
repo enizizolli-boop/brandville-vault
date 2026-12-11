@@ -11,7 +11,7 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const { email, role, full_name } = await req.json()
+    const { email, role, full_name, invited_by } = await req.json()
 
     if (!email || !role) {
       return new Response(
@@ -34,8 +34,14 @@ Deno.serve(async (req) => {
 
     if (error) throw error
 
+    // Auto-assign the inviting agent to supplier roles
+    const newUserId = data.user?.id
+    if (newUserId && invited_by && (role === 'supplier' || role === 'jewellery_supplier')) {
+      await supabase.from('profiles').update({ assigned_agent_id: invited_by }).eq('id', newUserId)
+    }
+
     return new Response(
-      JSON.stringify({ success: true, user_id: data.user?.id }),
+      JSON.stringify({ success: true, user_id: newUserId }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )
   } catch (err) {
