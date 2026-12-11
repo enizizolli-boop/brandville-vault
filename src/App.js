@@ -13,7 +13,6 @@ import DealerOffers from './pages/DealerOffers'
 import MyAccount from './pages/MyAccount'
 import JoinPage from './pages/JoinPage'
 import SupplierDashboard from './pages/SupplierDashboard'
-import JewellerySupplierDashboard from './pages/JewellerySupplierDashboard'
 import PreviewCatalog from './pages/PreviewCatalog'
 import PreviewDetail from './pages/PreviewDetail'
 import WantToBuyPage from './pages/WantToBuyPage'
@@ -48,7 +47,7 @@ function RoleRedirect() {
   if (profile.role === 'agent') return <Navigate to="/home" replace />
   if (profile.role === 'b2c') return <Navigate to="/home" replace />
   if (profile.role === 'supplier') return <Navigate to="/supplier" replace />
-  if (profile.role === 'jewellery_supplier') return <Navigate to="/jewellery-supplier" replace />
+  if (profile.role === 'jewellery_supplier') return <Navigate to="/supplier" replace />
   if (profile.role === 'jewellery_agent') return <Navigate to="/agent" replace />
   return <Navigate to="/home" replace />
 }
@@ -84,8 +83,8 @@ export default function App() {
           <Route path="/admin" element={<PrivateRoute allowedRoles={['admin']}><AdminPanel /></PrivateRoute>} />
           <Route path="/offers" element={<PrivateRoute allowedRoles={['dealer']}><DealerOffers /></PrivateRoute>} />
           <Route path="/account" element={<PrivateRoute><MyAccount /></PrivateRoute>} />
-          <Route path="/supplier" element={<PrivateRoute allowedRoles={['supplier']}><SupplierDashboard /></PrivateRoute>} />
-          <Route path="/jewellery-supplier" element={<PrivateRoute allowedRoles={['jewellery_supplier']}><JewellerySupplierDashboard /></PrivateRoute>} />
+          <Route path="/supplier" element={<PrivateRoute allowedRoles={['supplier', 'jewellery_supplier']}><SupplierDashboard /></PrivateRoute>} />
+          <Route path="/jewellery-supplier" element={<Navigate to="/supplier" replace />} />
           <Route path="/want-to-buy" element={<PrivateRoute allowedRoles={['admin', 'agent', 'jewellery_agent']}><WantToBuyPage /></PrivateRoute>} />
         </Routes>
       </BrowserRouter>
