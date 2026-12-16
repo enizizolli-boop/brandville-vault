@@ -53,6 +53,13 @@ export default function Landing() {
       ...payload,
       source: window.location.hostname,
     });
+    if (!error) {
+      fetch(`${process.env.REACT_APP_SUPABASE_URL}/functions/v1/notify-access-request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.REACT_APP_SUPABASE_ANON_KEY}` },
+        body: JSON.stringify(payload),
+      }).catch(() => {})
+    }
     setStatus(error ? "error" : "sent");
   }
 
