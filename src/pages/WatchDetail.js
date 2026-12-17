@@ -644,11 +644,11 @@ export default function WatchDetail() {
                   <span style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', background: 'rgba(15,118,110,0.12)', color: '#0f766e', padding: '3px 10px', borderRadius: 20 }}>Ready to ship</span>
                 </div>
               )}
-              {/* Jewellery shipping, same look as the status: blue = available to ship, orange = expect to receive */}
+              {/* Jewellery shipping, same look as the status: teal = available to ship, orange = expect to receive */}
               {shippingText && !watch.ready_to_ship && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 24, paddingBottom: 24, borderBottom: '1px solid var(--border-light)' }}>
-                  <div style={{ width: 8, height: 8, borderRadius: '50%', background: shippingText === 'Available to ship' ? '#2563eb' : '#d97706', flexShrink: 0 }} />
-                  <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.1em', color: shippingText === 'Available to ship' ? '#2563eb' : '#d97706' }}>{shippingText}</span>
+                  <div style={{ width: 8, height: 8, borderRadius: '50%', background: shippingText === 'Available to ship' ? '#0f766e' : '#d97706', flexShrink: 0 }} />
+                  <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.1em', color: shippingText === 'Available to ship' ? '#0f766e' : '#d97706' }}>{shippingText}</span>
                 </div>
               )}
 

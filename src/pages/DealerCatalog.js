@@ -262,6 +262,18 @@ function SectionHeader({ label, open, onToggle, count }) {
 
 const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000
 
+const SHIP_NOW = 'Available to ship'
+const SHIP_LATER = 'Expect to receive'
+
+// Jewellery shipping text, same rule as the detail page. shipIds = Odoo ids on hand in ZSOF/BGS (null = not loaded or
+// Odoo not reachable: nothing is shown for Odoo pieces). Agent pre-orders are never in our stock.
+function jewelleryShipping(w, shipIds) {
+  if (w.category !== 'Jewellery' || w.status === 'sold') return null
+  if (w._isPreorder) return SHIP_LATER
+  if (w.source !== 'odoo' || !shipIds) return null
+  return shipIds.has(String(w.odoo_product_id)) ? SHIP_NOW : SHIP_LATER
+}
+
 export default function DealerCatalog({ routeCategory }) {
   const navigate = useNav()
   const location = useLocation()
@@ -331,6 +343,23 @@ export default function DealerCatalog({ routeCategory }) {
   }, [sortBy]) // only re-run when sort changes
   const [filterSourceType, setFilterSourceType] = useState('')
   const [filterReadyToShip, setFilterReadyToShip] = useState(false)
+  const [filterShipping, setFilterShipping] = useState('') // jewellery only
+  const [shipIds, setShipIds] = useState(null)
+
+  // One request for all jewellery, only on pages that can show jewellery
+  const canShowJewellery = !lockedCategory || lockedCategory === 'Jewellery'
+  useEffect(() => {
+    if (!canShowJewellery) return
+    let cancelled = false
+    fetch('/api/jewellery-shipping?list=1')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (!cancelled && Array.isArray(d?.available_to_ship)) setShipIds(new Set(d.available_to_ship.map(String))) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [canShowJewellery])
+
+  const showShippingFilter = !!shipIds && (lockedCategory === 'Jewellery' || (!lockedCategory && filterCategory === 'Jewellery'))
+  const activeShipping = showShippingFilter ? filterShipping : ''
 
   // UI state
   const [visibleCount, setVisibleCount] = useState(40)
@@ -343,7 +372,13 @@ export default function DealerCatalog({ routeCategory }) {
 
   function toggleSec(k) { setExpanded(e => ({ ...e, [k]: !e[k] })) }
 
+  // Availability list: the two jewellery shipping options are choices in it, so picking one replaces the others
+  function selectShipping(val) {
+    setFilterShipping(val); setFilterStatus('available'); setFilterNewOnly(false); setActiveTab('available')
+  }
+
   function selectTab(tab) {
+    setFilterShipping('')
     setActiveTab(tab)
     setFilterNewOnly(tab === 'new')
     if (tab === 'all') setFilterStatus('')
@@ -453,7 +488,7 @@ export default function DealerCatalog({ routeCategory }) {
   useEffect(() => {
     setFilterBrand(''); setFilterCond(''); setFilterMetal('')
     setFilterSize(''); setFilterJewelleryType(''); setFilterCategory('')
-    setSearch(''); setVisibleCount(40)
+    setSearch(''); setVisibleCount(40); setFilterShipping('')
   }, [location.pathname])
 
   useEffect(() => {
@@ -492,6 +527,7 @@ export default function DealerCatalog({ routeCategory }) {
       if (filterSourceType === 'express' && !w.zoho_item_id) return false
       if (filterSourceType === 'sourced' && w.zoho_item_id) return false
       if (filterReadyToShip && !w.ready_to_ship) return false
+      if (activeShipping && jewelleryShipping(w, shipIds) !== activeShipping) return false
       if (!search) return true
       const q = search.toLowerCase()
       return w.model?.toLowerCase().includes(q) || w.reference?.toLowerCase().includes(q) || w.brand?.toLowerCase().includes(q)
@@ -520,7 +556,7 @@ export default function DealerCatalog({ routeCategory }) {
   useEffect(() => setVisibleCount(40), [
     filterBrand, filterCond, filterStatus, search, sortBy,
     filterPriceMin, filterPriceMax, filterYearMin, filterYearMax,
-    filterJewelleryType, filterMetal, filterSize, filterNewOnly, filterSourceType, filterReadyToShip
+    filterJewelleryType, filterMetal, filterSize, filterNewOnly, filterSourceType, filterReadyToShip, activeShipping
   ])
 
   useEffect(() => {
@@ -536,6 +572,8 @@ export default function DealerCatalog({ routeCategory }) {
   // Tab counts from full loaded data (before client filters)
   const allWatchesCount = watches.length
   const readyToShipCount = watches.filter(w => w.ready_to_ship).length
+  const shipNowCount = showShippingFilter ? watches.filter(w => jewelleryShipping(w, shipIds) === SHIP_NOW).length : 0
+  const shipLaterCount = showShippingFilter ? watches.filter(w => jewelleryShipping(w, shipIds) === SHIP_LATER).length : 0
   const availableCount = watches.filter(w => w.status === 'available').length
   const newArrivalsCount = watches.filter(w => new Date(w.created_at) > cutoff).length
   const reservedCount = watches.filter(w => w.status === 'reserved').length
@@ -558,11 +596,12 @@ export default function DealerCatalog({ routeCategory }) {
     setActiveTab('available')
     setFilterSourceType('')
     setFilterReadyToShip(false)
+    setFilterShipping('')
   }
 
   const hasActiveFilters = filterBrand || filterCond || filterMetal || filterSize ||
     filterJewelleryType || search || sortBy || filterPriceMin > 1000 || filterPriceMax < 150000 ||
-    filterYearMin || filterYearMax || filterNewOnly || (!lockedCategory && filterCategory) || filterSourceType || filterReadyToShip
+    filterYearMin || filterYearMax || filterNewOnly || (!lockedCategory && filterCategory) || filterSourceType || filterReadyToShip || activeShipping
 
   const brandOptions = brandOptionsFor(lockedCategory)
 
@@ -635,8 +674,14 @@ export default function DealerCatalog({ routeCategory }) {
             </div>
             <div className="drawer-section">
               <div className="drawer-label">Availability</div>
-              <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)}>
+              <select value={activeShipping || filterStatus} onChange={e => {
+                const v = e.target.value
+                if (v === SHIP_NOW || v === SHIP_LATER) selectShipping(v)
+                else { setFilterShipping(''); setFilterStatus(v) }
+              }}>
                 <option value="available">Available</option>
+                {showShippingFilter && <option value={SHIP_NOW}>{SHIP_NOW}</option>}
+                {showShippingFilter && <option value={SHIP_LATER}>{SHIP_LATER}</option>}
                 <option value="reserved">Reserved</option>
                 {!isB2C && <option value="consignment">Consignment</option>}
                 <option value="">All status</option>
@@ -822,12 +867,16 @@ export default function DealerCatalog({ routeCategory }) {
               <div className="sidebar-acc-body">
                 {[
                   { val: 'available', label: 'Available Now', count: availableCount },
+                  ...(showShippingFilter ? [
+                    { ship: SHIP_NOW, label: SHIP_NOW, count: shipNowCount },
+                    { ship: SHIP_LATER, label: SHIP_LATER, count: shipLaterCount },
+                  ] : []),
                   { val: '', label: 'All Inventory', count: allWatchesCount },
                   { val: 'reserved', label: 'Reserved', count: reservedCount },
                 ].map(opt => (
                   <label key={opt.label} className="sidebar-radio-row">
-                    <input type="radio" name="avail" checked={filterStatus === opt.val && !filterNewOnly}
-                      onChange={() => { setFilterStatus(opt.val); setFilterNewOnly(false); setActiveTab(opt.val === 'available' ? 'available' : opt.val === '' ? 'all' : 'reserved') }} />
+                    <input type="radio" name="avail" checked={opt.ship ? activeShipping === opt.ship : (filterStatus === opt.val && !filterNewOnly && !activeShipping)}
+                      onChange={() => { if (opt.ship) return selectShipping(opt.ship); setFilterShipping(''); setFilterStatus(opt.val); setFilterNewOnly(false); setActiveTab(opt.val === 'available' ? 'available' : opt.val === '' ? 'all' : 'reserved') }} />
                     <span>{opt.label}</span>
                     <span className="sidebar-check-count">{opt.count}</span>
                   </label>
@@ -835,13 +884,13 @@ export default function DealerCatalog({ routeCategory }) {
                 {!isB2C && (
                   <label className="sidebar-radio-row">
                     <input type="radio" name="avail" checked={filterStatus === 'consignment'}
-                      onChange={() => { setFilterStatus('consignment'); setFilterNewOnly(false); setActiveTab('all') }} />
+                      onChange={() => { setFilterShipping(''); setFilterStatus('consignment'); setFilterNewOnly(false); setActiveTab('all') }} />
                     <span>Consignment</span>
                   </label>
                 )}
                 <label className="sidebar-radio-row">
                   <input type="radio" name="avail" checked={filterNewOnly}
-                    onChange={() => { setFilterNewOnly(true); setFilterStatus(''); setActiveTab('new') }} />
+                    onChange={() => { setFilterShipping(''); setFilterNewOnly(true); setFilterStatus(''); setActiveTab('new') }} />
                   <span>New Arrivals</span>
                   <span className="sidebar-check-count">{newArrivalsCount}</span>
                 </label>
@@ -988,6 +1037,8 @@ export default function DealerCatalog({ routeCategory }) {
                 {paginated.map(w => {
                   const waMsg = encodeURIComponent(`Hi, I'm interested in the ${w.brand} ${w.model}${w.reference ? ` (Ref. ${cleanRef(w.reference)})` : ''}. Is it still available?`)
                   const waNum = WA_NUMBERS[w.category] || '18488639660'
+                  const shipText = jewelleryShipping(w, shipIds)
+                  const shipColor = shipText === SHIP_NOW ? '#0f766e' : '#d97706' // same colors as the detail page
 
                   return (
                     <div className="watch-card" key={w.id}>
@@ -1013,6 +1064,12 @@ export default function DealerCatalog({ routeCategory }) {
                           {shortenCond(w.condition) && <span className="card-cond-pill">{shortenCond(w.condition)}</span>}
                           {w.scope_of_delivery && <span className="card-cond-pill" style={{ marginLeft: 4, background: 'var(--surface2)', color: 'var(--text-muted)', border: '1px solid var(--border-light)' }}>{w.scope_of_delivery}</span>}
                         </div>
+                        {shipText && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }}>
+                            <div style={{ width: 7, height: 7, borderRadius: '50%', background: shipColor, flexShrink: 0 }} />
+                            <span style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em', color: shipColor }}>{shipText}</span>
+                          </div>
+                        )}
                       </a>
                       <div className="card-price-row">
                         <div className="card-price-block">
