@@ -114,6 +114,24 @@ export default function WatchDetail() {
   const [isPreorder, setIsPreorder] = useState(false)
   const [myOffer, setMyOffer] = useState(null)
 
+  // Jewellery from Odoo: "Available to ship" / "Expect to receive", read live from Odoo. Not shown if it cannot be read.
+  // Jewellery pre-orders are not in our stock, so they are always "Expect to receive" (see shippingText).
+  const [shipping, setShipping] = useState(null)
+  const shippingOdooId = !isPreorder && watch?.source === 'odoo' && watch?.category === 'Jewellery' && watch?.status !== 'sold'
+    ? watch.odoo_product_id : null
+  useEffect(() => {
+    setShipping(null)
+    if (!shippingOdooId) return
+    let cancelled = false
+    fetch(`/api/jewellery-shipping?odoo_id=${encodeURIComponent(shippingOdooId)}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (!cancelled && d?.shipping) setShipping(d.shipping) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [shippingOdooId])
+
+  const shippingText = isPreorder && watch?.category === 'Jewellery' && watch?.status !== 'sold' ? 'Expect to receive' : shipping
+
   const fetchWatch = useCallback(async () => {
     const itemId = idFromSlug(slug)
 
@@ -679,6 +697,12 @@ export default function WatchDetail() {
                       <span className="detail-meta-key"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Condition</span>
                       <span>{watch.condition}</span>
                     </div>
+                    {shippingText && (
+                      <div className="detail-meta-row">
+                        <span className="detail-meta-key"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>Shipping</span>
+                        <span>{shippingText}</span>
+                      </div>
+                    )}
                     {watch.scope_of_delivery && (
                       <div className="detail-meta-row">
                         <span className="detail-meta-key"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>Scope of delivery</span>

@@ -18,6 +18,9 @@ try {
   }
 } catch {}
 
+// The Odoo and Supabase server keys are in .env.local
+try { process.loadEnvFile(join(__dirname, '.env.local')) } catch {}
+
 const app = express()
 app.use(express.json())
 
@@ -28,6 +31,7 @@ const routes = [
   '/api/zoho-images',
   '/api/extract-jewellery-types',
   '/api/n8n-bag-preorder',
+  '/api/jewellery-shipping',
 ]
 
 for (const route of routes) {
