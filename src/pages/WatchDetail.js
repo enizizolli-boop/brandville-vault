@@ -635,13 +635,20 @@ export default function WatchDetail() {
               </div>
 
               {/* Status */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: watch.ready_to_ship ? 8 : 24, paddingBottom: watch.ready_to_ship ? 0 : 24, borderBottom: watch.ready_to_ship ? 'none' : '1px solid var(--border-light)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: (watch.ready_to_ship || shippingText) ? 8 : 24, paddingBottom: (watch.ready_to_ship || shippingText) ? 0 : 24, borderBottom: (watch.ready_to_ship || shippingText) ? 'none' : '1px solid var(--border-light)' }}>
                 <div style={{ width: 8, height: 8, borderRadius: '50%', background: watch.status === 'available' ? '#16a34a' : watch.status === 'reserved' ? '#d97706' : '#dc2626', flexShrink: 0 }} />
                 <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.1em', color: watch.status === 'available' ? '#16a34a' : watch.status === 'reserved' ? '#d97706' : '#dc2626' }}>{watch.status}</span>
               </div>
               {watch.ready_to_ship && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 24, paddingBottom: 24, borderBottom: '1px solid var(--border-light)' }}>
                   <span style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', background: 'rgba(15,118,110,0.12)', color: '#0f766e', padding: '3px 10px', borderRadius: 20 }}>Ready to ship</span>
+                </div>
+              )}
+              {/* Jewellery shipping, same look as the status: blue = available to ship, orange = expect to receive */}
+              {shippingText && !watch.ready_to_ship && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 24, paddingBottom: 24, borderBottom: '1px solid var(--border-light)' }}>
+                  <div style={{ width: 8, height: 8, borderRadius: '50%', background: shippingText === 'Available to ship' ? '#2563eb' : '#d97706', flexShrink: 0 }} />
+                  <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.1em', color: shippingText === 'Available to ship' ? '#2563eb' : '#d97706' }}>{shippingText}</span>
                 </div>
               )}
 
@@ -697,12 +704,6 @@ export default function WatchDetail() {
                       <span className="detail-meta-key"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Condition</span>
                       <span>{watch.condition}</span>
                     </div>
-                    {shippingText && (
-                      <div className="detail-meta-row">
-                        <span className="detail-meta-key"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>Shipping</span>
-                        <span>{shippingText}</span>
-                      </div>
-                    )}
                     {watch.scope_of_delivery && (
                       <div className="detail-meta-row">
                         <span className="detail-meta-key"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>Scope of delivery</span>
