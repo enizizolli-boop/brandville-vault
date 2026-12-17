@@ -115,7 +115,7 @@ export default function WatchDetail() {
   const [myOffer, setMyOffer] = useState(null)
 
   // Jewellery from Odoo: "Available to ship" / "Expect to receive", read live from Odoo. Not shown if it cannot be read.
-  // Jewellery pre-orders are not in our stock, so they are always "Expect to receive" (see shippingText).
+  // Odoo pieces only: agent pre-orders show no shipping text.
   const [shipping, setShipping] = useState(null)
   const shippingOdooId = !isPreorder && watch?.source === 'odoo' && watch?.category === 'Jewellery' && watch?.status !== 'sold'
     ? watch.odoo_product_id : null
@@ -129,8 +129,6 @@ export default function WatchDetail() {
       .catch(() => {})
     return () => { cancelled = true }
   }, [shippingOdooId])
-
-  const shippingText = isPreorder && watch?.category === 'Jewellery' && watch?.status !== 'sold' ? 'Expect to receive' : shipping
 
   const fetchWatch = useCallback(async () => {
     const itemId = idFromSlug(slug)
@@ -635,7 +633,7 @@ export default function WatchDetail() {
               </div>
 
               {/* Status */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: (watch.ready_to_ship || shippingText) ? 8 : 24, paddingBottom: (watch.ready_to_ship || shippingText) ? 0 : 24, borderBottom: (watch.ready_to_ship || shippingText) ? 'none' : '1px solid var(--border-light)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: (watch.ready_to_ship || shipping) ? 8 : 24, paddingBottom: (watch.ready_to_ship || shipping) ? 0 : 24, borderBottom: (watch.ready_to_ship || shipping) ? 'none' : '1px solid var(--border-light)' }}>
                 <div style={{ width: 8, height: 8, borderRadius: '50%', background: watch.status === 'available' ? '#16a34a' : watch.status === 'reserved' ? '#d97706' : '#dc2626', flexShrink: 0 }} />
                 <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.1em', color: watch.status === 'available' ? '#16a34a' : watch.status === 'reserved' ? '#d97706' : '#dc2626' }}>{watch.status}</span>
               </div>
@@ -645,10 +643,10 @@ export default function WatchDetail() {
                 </div>
               )}
               {/* Jewellery shipping, same look as the status: teal = available to ship, orange = expect to receive */}
-              {shippingText && !watch.ready_to_ship && (
+              {shipping && !watch.ready_to_ship && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 24, paddingBottom: 24, borderBottom: '1px solid var(--border-light)' }}>
-                  <div style={{ width: 8, height: 8, borderRadius: '50%', background: shippingText === 'Available to ship' ? '#0f766e' : '#d97706', flexShrink: 0 }} />
-                  <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.1em', color: shippingText === 'Available to ship' ? '#0f766e' : '#d97706' }}>{shippingText}</span>
+                  <div style={{ width: 8, height: 8, borderRadius: '50%', background: shipping === 'Available to ship' ? '#0f766e' : '#d97706', flexShrink: 0 }} />
+                  <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.1em', color: shipping === 'Available to ship' ? '#0f766e' : '#d97706' }}>{shipping}</span>
                 </div>
               )}
 

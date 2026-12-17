@@ -266,10 +266,9 @@ const SHIP_NOW = 'Available to ship'
 const SHIP_LATER = 'Expect to receive'
 
 // Jewellery shipping text, same rule as the detail page. shipIds = Odoo ids on hand in ZSOF/BGS (null = not loaded or
-// Odoo not reachable: nothing is shown for Odoo pieces). Agent pre-orders are never in our stock.
+// Odoo not reachable: nothing is shown). Odoo pieces only: agent pre-orders show no shipping text.
 function jewelleryShipping(w, shipIds) {
-  if (w.category !== 'Jewellery' || w.status === 'sold') return null
-  if (w._isPreorder) return SHIP_LATER
+  if (w.category !== 'Jewellery' || w.status === 'sold' || w._isPreorder) return null
   if (w.source !== 'odoo' || !shipIds) return null
   return shipIds.has(String(w.odoo_product_id)) ? SHIP_NOW : SHIP_LATER
 }
@@ -343,6 +342,7 @@ export default function DealerCatalog({ routeCategory }) {
   }, [sortBy]) // only re-run when sort changes
   const [filterSourceType, setFilterSourceType] = useState('')
   const [filterReadyToShip, setFilterReadyToShip] = useState(false)
+  const [activeTab, setActiveTab] = useState('available')
   const [filterShipping, setFilterShipping] = useState('') // jewellery only
   const [shipIds, setShipIds] = useState(null)
 
@@ -360,12 +360,13 @@ export default function DealerCatalog({ routeCategory }) {
 
   const showShippingFilter = !!shipIds && (lockedCategory === 'Jewellery' || (!lockedCategory && filterCategory === 'Jewellery'))
   const activeShipping = showShippingFilter ? filterShipping : ''
+  // "Preorders" tab, Jewellery page only: pieces posted by agents (no SKU)
+  const preordersOnly = lockedCategory === 'Jewellery' && activeTab === 'preorders'
 
   // UI state
   const [visibleCount, setVisibleCount] = useState(40)
   const sentinelRef = useRef(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const [activeTab, setActiveTab] = useState('available')
   const [filterNewOnly, setFilterNewOnly] = useState(false)
   const [expanded, setExpanded] = useState({ category: true, brand: true, condition: true, availability: true, price: true, jewType: true, year: true, sourceType: true })
   const [showAllConds, setShowAllConds] = useState(false)
@@ -382,7 +383,7 @@ export default function DealerCatalog({ routeCategory }) {
     setActiveTab(tab)
     setFilterNewOnly(tab === 'new')
     if (tab === 'all') setFilterStatus('')
-    else if (tab === 'available') setFilterStatus('available')
+    else if (tab === 'available' || tab === 'preorders') setFilterStatus('available')
     else if (tab === 'reserved') setFilterStatus('reserved')
     else if (tab === 'new') setFilterStatus('')
     setVisibleCount(40)
@@ -489,6 +490,7 @@ export default function DealerCatalog({ routeCategory }) {
     setFilterBrand(''); setFilterCond(''); setFilterMetal('')
     setFilterSize(''); setFilterJewelleryType(''); setFilterCategory('')
     setSearch(''); setVisibleCount(40); setFilterShipping('')
+    setActiveTab(t => (t === 'preorders' ? 'available' : t))
   }, [location.pathname])
 
   useEffect(() => {
@@ -527,6 +529,7 @@ export default function DealerCatalog({ routeCategory }) {
       if (filterSourceType === 'express' && !w.zoho_item_id) return false
       if (filterSourceType === 'sourced' && w.zoho_item_id) return false
       if (filterReadyToShip && !w.ready_to_ship) return false
+      if (preordersOnly && !w._isPreorder) return false
       if (activeShipping && jewelleryShipping(w, shipIds) !== activeShipping) return false
       if (!search) return true
       const q = search.toLowerCase()
@@ -556,7 +559,7 @@ export default function DealerCatalog({ routeCategory }) {
   useEffect(() => setVisibleCount(40), [
     filterBrand, filterCond, filterStatus, search, sortBy,
     filterPriceMin, filterPriceMax, filterYearMin, filterYearMax,
-    filterJewelleryType, filterMetal, filterSize, filterNewOnly, filterSourceType, filterReadyToShip, activeShipping
+    filterJewelleryType, filterMetal, filterSize, filterNewOnly, filterSourceType, filterReadyToShip, activeShipping, preordersOnly
   ])
 
   useEffect(() => {
@@ -601,7 +604,7 @@ export default function DealerCatalog({ routeCategory }) {
 
   const hasActiveFilters = filterBrand || filterCond || filterMetal || filterSize ||
     filterJewelleryType || search || sortBy || filterPriceMin > 1000 || filterPriceMax < 150000 ||
-    filterYearMin || filterYearMax || filterNewOnly || (!lockedCategory && filterCategory) || filterSourceType || filterReadyToShip || activeShipping
+    filterYearMin || filterYearMax || filterNewOnly || (!lockedCategory && filterCategory) || filterSourceType || filterReadyToShip || activeShipping || preordersOnly
 
   const brandOptions = brandOptionsFor(lockedCategory)
 
@@ -610,6 +613,7 @@ export default function DealerCatalog({ routeCategory }) {
     { key: 'available', label: 'Available Now', count: availableCount },
     { key: 'new', label: 'New Arrivals', count: newArrivalsCount },
     { key: 'reserved', label: 'Reserved', count: reservedCount },
+    ...(lockedCategory === 'Jewellery' ? [{ key: 'preorders', label: 'Preorders', count: watches.filter(w => w._isPreorder).length }] : []),
   ]
 
   return (
@@ -674,14 +678,16 @@ export default function DealerCatalog({ routeCategory }) {
             </div>
             <div className="drawer-section">
               <div className="drawer-label">Availability</div>
-              <select value={activeShipping || filterStatus} onChange={e => {
+              <select value={preordersOnly ? 'preorders' : (activeShipping || filterStatus)} onChange={e => {
                 const v = e.target.value
-                if (v === SHIP_NOW || v === SHIP_LATER) selectShipping(v)
-                else { setFilterShipping(''); setFilterStatus(v) }
+                if (v === 'preorders') selectTab('preorders')
+                else if (v === SHIP_NOW || v === SHIP_LATER) selectShipping(v)
+                else { setFilterShipping(''); setFilterStatus(v); if (preordersOnly) setActiveTab(v === 'available' || v === 'reserved' ? v : 'all') }
               }}>
                 <option value="available">Available</option>
                 {showShippingFilter && <option value={SHIP_NOW}>{SHIP_NOW}</option>}
                 {showShippingFilter && <option value={SHIP_LATER}>{SHIP_LATER}</option>}
+                {lockedCategory === 'Jewellery' && <option value="preorders">Preorders</option>}
                 <option value="reserved">Reserved</option>
                 {!isB2C && <option value="consignment">Consignment</option>}
                 <option value="">All status</option>
@@ -875,7 +881,7 @@ export default function DealerCatalog({ routeCategory }) {
                   { val: 'reserved', label: 'Reserved', count: reservedCount },
                 ].map(opt => (
                   <label key={opt.label} className="sidebar-radio-row">
-                    <input type="radio" name="avail" checked={opt.ship ? activeShipping === opt.ship : (filterStatus === opt.val && !filterNewOnly && !activeShipping)}
+                    <input type="radio" name="avail" checked={opt.ship ? activeShipping === opt.ship : (filterStatus === opt.val && !filterNewOnly && !activeShipping && !preordersOnly)}
                       onChange={() => { if (opt.ship) return selectShipping(opt.ship); setFilterShipping(''); setFilterStatus(opt.val); setFilterNewOnly(false); setActiveTab(opt.val === 'available' ? 'available' : opt.val === '' ? 'all' : 'reserved') }} />
                     <span>{opt.label}</span>
                     <span className="sidebar-check-count">{opt.count}</span>
