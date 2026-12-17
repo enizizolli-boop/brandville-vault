@@ -490,7 +490,8 @@ export default function DealerCatalog({ routeCategory }) {
     setFilterBrand(''); setFilterCond(''); setFilterMetal('')
     setFilterSize(''); setFilterJewelleryType(''); setFilterCategory('')
     setSearch(''); setVisibleCount(40); setFilterShipping('')
-    setActiveTab(t => (t === 'preorders' ? 'available' : t))
+    setActiveTab(t => (t === 'preorders' || (t === 'reserved' && lockedCategory === 'Jewellery') ? 'available' : t))
+    if (lockedCategory === 'Jewellery') setFilterStatus(v => (v === 'reserved' ? 'available' : v))
   }, [location.pathname])
 
   useEffect(() => {
@@ -612,8 +613,10 @@ export default function DealerCatalog({ routeCategory }) {
     { key: 'all', label: 'All Inventory', count: allWatchesCount },
     { key: 'available', label: 'Available Now', count: availableCount },
     { key: 'new', label: 'New Arrivals', count: newArrivalsCount },
-    { key: 'reserved', label: 'Reserved', count: reservedCount },
-    ...(lockedCategory === 'Jewellery' ? [{ key: 'preorders', label: 'Preorders', count: watches.filter(w => w._isPreorder).length }] : []),
+    // Jewellery: Preorders instead of Reserved (nothing marks jewellery as reserved; the sync marks held pieces as sold)
+    lockedCategory === 'Jewellery'
+      ? { key: 'preorders', label: 'Preorders', count: watches.filter(w => w._isPreorder).length }
+      : { key: 'reserved', label: 'Reserved', count: reservedCount },
   ]
 
   return (
@@ -688,7 +691,7 @@ export default function DealerCatalog({ routeCategory }) {
                 {showShippingFilter && <option value={SHIP_NOW}>{SHIP_NOW}</option>}
                 {showShippingFilter && <option value={SHIP_LATER}>{SHIP_LATER}</option>}
                 {lockedCategory === 'Jewellery' && <option value="preorders">Preorders</option>}
-                <option value="reserved">Reserved</option>
+                {lockedCategory !== 'Jewellery' && <option value="reserved">Reserved</option>}
                 {!isB2C && <option value="consignment">Consignment</option>}
                 <option value="">All status</option>
               </select>
@@ -878,7 +881,7 @@ export default function DealerCatalog({ routeCategory }) {
                     { ship: SHIP_LATER, label: SHIP_LATER, count: shipLaterCount },
                   ] : []),
                   { val: '', label: 'All Inventory', count: allWatchesCount },
-                  { val: 'reserved', label: 'Reserved', count: reservedCount },
+                  ...(lockedCategory !== 'Jewellery' ? [{ val: 'reserved', label: 'Reserved', count: reservedCount }] : []),
                 ].map(opt => (
                   <label key={opt.label} className="sidebar-radio-row">
                     <input type="radio" name="avail" checked={opt.ship ? activeShipping === opt.ship : (filterStatus === opt.val && !filterNewOnly && !activeShipping && !preordersOnly)}
