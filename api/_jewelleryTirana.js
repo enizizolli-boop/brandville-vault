@@ -5,6 +5,11 @@
 // leaves Tirana. Returns a Set of product.template ids. Throws on failure: callers then must not restore anything
 // to available (and must not hide anything because of this rule).
 
+// Master switch for the rule above. false = jewellery in Tirana is shown like any other piece. The callers treat an
+// empty Set as "lookup ok, nothing in Tirana", so pieces already hidden by this rule are restored to available by the
+// next status jobs. Set back to true to hide them again.
+const HIDE_JEWELLERY_IN_TIRANA = false;
+
 const JEWELRY_CATEG_ID = 8;
 export const TIRANA_LOCATION_ID = 8; // AL/Tirana (company Brandville AL, warehouse 1|Tirane)
 
@@ -22,6 +27,7 @@ async function odooJson(model, method, args, kwargs = {}) {
 
 // templateIds (optional): only check these pieces (e.g. one piece from the webhook).
 export async function fetchTiranaTemplateIds(templateIds) {
+  if (!HIDE_JEWELLERY_IN_TIRANA) return new Set();
   const only = Array.isArray(templateIds) ? templateIds.map(Number).filter(Number.isFinite) : null;
   if (only && only.length === 0) return new Set();
   const ids = new Set();
