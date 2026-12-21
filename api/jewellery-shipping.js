@@ -1,12 +1,12 @@
 // GET /api/jewellery-shipping?odoo_id=123 -> { shipping } for one piece (detail page)
 // GET /api/jewellery-shipping?list=1      -> { available_to_ship: [odoo ids] } for the catalog cards and filter (one request)
 // Read live from Odoo (nothing is stored in the Vault):
-//   on hand in ZSOF/Stock or BGS/Stock -> "Available to ship"
+//   on hand in ZSOF/Stock, BGS/Stock or AL/Tirana -> "Available to ship"
 //   anywhere else (other locations, or a return on its way back) -> "Expect to receive"
 // The location itself is never returned.
 
 const JEWELRY_CATEG_ID = 8;
-const SHIP_LOCATION_IDS = [116, 130]; // ZSOF/Stock, BGS/Stock (sub-locations included)
+const SHIP_LOCATION_IDS = [116, 130, 8]; // ZSOF/Stock, BGS/Stock, AL/Tirana (sub-locations included)
 
 async function odooCall(model, method, args, kwargs = {}) {
   const res = await fetch(process.env.ODOO_URL + '/jsonrpc', {
