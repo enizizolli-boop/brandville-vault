@@ -230,6 +230,7 @@
   padding: 14px 16px; width: 100%; outline: none;
   transition: border-color 0.2s;
 }
+.bv-form option { background: #16130e; color: #f0ebe1; }
 .bv-form input:focus, .bv-form select:focus, .bv-form textarea:focus { border-color: var(--gold); }
 .bv-form textarea { resize: vertical; }
 .bv-full { grid-column: 1 / -1; }

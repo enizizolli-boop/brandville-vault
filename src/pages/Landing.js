@@ -181,7 +181,7 @@ export default function Landing() {
             <form className="bv-form" onSubmit={onSubmit}>
               <label>Full name<input required value={form.name} onChange={set("name")} placeholder="Your name" /></label>
               <label>Email<input required type="email" value={form.email} onChange={set("email")} placeholder="you@example.com" /></label>
-              <label>Phone / WhatsApp<input type="tel" value={form.phone} onChange={set("phone")} placeholder="+355 …" /></label>
+              <label>Phone / WhatsApp<input required type="tel" value={form.phone} onChange={set("phone")} placeholder="+355 …" /></label>
               <label>Country<input value={form.country} onChange={set("country")} placeholder="Country" /></label>
               <label>I am a
                 <select value={form.client_type} onChange={set("client_type")}>
