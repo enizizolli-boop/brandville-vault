@@ -39,6 +39,7 @@
   border-bottom: 1px solid var(--line);
   background: var(--bg);
   position: sticky; top: 0; z-index: 10;
+  padding-left: 48px; padding-right: 48px;
 }
 .bv-logo { display: flex; align-items: baseline; gap: 10px; }
 .bv-logo-main {
@@ -68,42 +69,63 @@
 .bv-nav-login:hover { border-color: var(--gold) !important; color: var(--gold) !important; }
 
 /* ─── type scale ──────────────────────────────────────── */
-.bv-eyebrow { font-size: 11px; letter-spacing: .4em; color: var(--gold); display: block; font-weight: 500; text-transform: uppercase; }
-.bv-h1 { margin: 0; font-weight: 400; font-size: clamp(50px, 7vw, 96px); line-height: 1.0; letter-spacing: -.01em; }
+.bv-eyebrow {
+  font-size: 11px; letter-spacing: .4em; color: var(--gold);
+  display: flex; align-items: center; gap: 0;
+  font-weight: 500; text-transform: uppercase;
+}
+.bv-eyebrow-line {
+  display: inline-block;
+  width: 48px; height: 1px;
+  background: var(--gold); opacity: .5;
+  margin-left: 16px; flex-shrink: 0;
+}
+.bv-h1 { margin: 0; font-weight: 400; font-size: clamp(48px, 6.5vw, 92px); line-height: 1.0; letter-spacing: -.01em; }
+.bv-h1 em { color: var(--gold); font-style: italic; font-weight: 400; }
 .bv-h2 { margin: 0; font-weight: 400; font-size: clamp(36px, 4vw, 52px); line-height: 1.08; }
-.bv-lead { font-size: 17px; line-height: 1.8; color: var(--muted); max-width: 580px; }
+.bv-lead { font-size: 17px; line-height: 1.8; color: var(--muted); max-width: 560px; }
 .bv-body { font-size: 16px; line-height: 1.85; color: var(--muted); }
 
-/* ─── hero ────────────────────────────────────────────── */
-.bv-hero { padding-top: 0; padding-bottom: 0; overflow: hidden; }
+/* ─── hero (full-bleed) ───────────────────────────────── */
+.bv-hero { padding: 0; overflow: hidden; }
 .bv-hero-inner {
   display: grid;
-  grid-template-columns: 1fr 380px;
-  gap: 0;
-  min-height: 85vh;
+  grid-template-columns: 55% 45%;
+  min-height: 88vh;
   align-items: stretch;
+  width: 100%;
 }
 .bv-hero-left {
   display: flex; flex-direction: column;
   justify-content: center;
   gap: 36px;
-  padding: 100px 64px 100px 0;
-  border-right: 1px solid var(--line);
+  padding-top: 96px; padding-bottom: 96px;
+  padding-right: 72px;
+  /* align left edge with page content across all viewport widths */
+  padding-left: max(48px, calc((100vw - 1200px) / 2 + 48px));
 }
-.bv-hero-right { overflow: hidden; }
+.bv-hero-right { overflow: hidden; position: relative; }
+.bv-hero-right::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 120px;
+  background: linear-gradient(to right, var(--bg), transparent);
+  z-index: 1;
+  pointer-events: none;
+}
 .bv-hero-img {
-  width: 100%;
-  height: 100%;
-  min-height: 480px;
+  width: 100%; height: 100%;
+  min-height: 520px;
   object-fit: cover;
   display: block;
-  opacity: 0.9;
+  opacity: 0.92;
 }
 
 /* ─── buttons & links ─────────────────────────────────── */
 .bv-actions { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
 .bv .bv-btn {
-  display: inline-flex; align-items: center;
+  display: inline-flex; align-items: center; gap: 8px;
   background: var(--gold); color: var(--ink) !important;
   border: 0; padding: 15px 32px; min-height: 50px;
   font: 500 12px Inter, sans-serif;
@@ -120,19 +142,25 @@
 
 /* ─── trust badges ────────────────────────────────────── */
 .bv-badges {
-  display: flex; flex-wrap: wrap;
+  display: flex; flex-wrap: wrap; gap: 0;
   border-top: 1px solid var(--line);
   padding-top: 24px;
 }
 .bv-badge {
-  display: flex; align-items: center; gap: 8px;
-  padding-right: 20px; margin-right: 20px;
+  display: flex; align-items: center; gap: 10px;
+  padding-right: 24px; margin-right: 24px;
   border-right: 1px solid var(--line);
 }
 .bv-badge:last-child { border-right: none; padding-right: 0; margin-right: 0; }
+.bv-badge-icon {
+  width: 28px; height: 28px; border-radius: 50%;
+  border: 1px solid var(--line-2);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--gold); flex-shrink: 0;
+}
+.bv-badge-text { display: flex; flex-direction: column; gap: 2px; }
 .bv-badge-label { font-size: 11px; font-weight: 500; color: var(--soft); letter-spacing: .06em; }
-.bv-badge-dot { color: var(--line-2); font-size: 14px; }
-.bv-badge-sub { font-size: 11px; color: var(--faint); }
+.bv-badge-sub { font-size: 10px; color: var(--faint); }
 
 /* ─── split sections ──────────────────────────────────── */
 .bv-split { display: flex; flex-wrap: wrap; gap: 80px; }
@@ -160,10 +188,8 @@
 .bv-service-title {
   margin: 0;
   font-family: "Cormorant Garamond", serif;
-  font-size: 28px;
-  font-weight: 400;
-  color: var(--text);
-  line-height: 1.1;
+  font-size: 28px; font-weight: 400;
+  color: var(--text); line-height: 1.1;
 }
 .bv-service-body { font-size: 15px; line-height: 1.8; color: var(--muted); margin: 0; padding-top: 5px; }
 
@@ -236,12 +262,12 @@
 
 /* ─── responsive ──────────────────────────────────────── */
 @media (max-width: 1024px) {
-  .bv-hero-inner { grid-template-columns: 1fr 320px; }
+  .bv-hero-inner { grid-template-columns: 58% 42%; }
 }
 
 @media (max-width: 900px) {
   .bv-hero-inner { grid-template-columns: 1fr; min-height: auto; }
-  .bv-hero-left { padding: 80px 0; border-right: none; }
+  .bv-hero-left { padding-right: 48px; }
   .bv-hero-right { display: none; }
   .bv-nav { display: none; }
   .bv-service-row { grid-template-columns: 1fr; gap: 10px; }
@@ -249,6 +275,7 @@
 
 @media (max-width: 640px) {
   .bv-wrap { padding-left: 24px; padding-right: 24px; }
+  .bv-header { padding-left: 24px; padding-right: 24px; }
   .bv-section { padding-top: 80px; padding-bottom: 80px; }
 
   .bv-header { padding-top: 20px; padding-bottom: 20px; }
@@ -256,6 +283,7 @@
   .bv-logo-vault { font-size: 17px; }
   .bv-nav-actions .bv-btn { display: none; }
 
+  .bv-hero-left { padding-left: 24px; padding-right: 24px; }
   .bv-h1 { font-size: clamp(40px, 11vw, 60px); }
   .bv-lead { font-size: 15px; }
 

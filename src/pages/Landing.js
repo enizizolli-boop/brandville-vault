@@ -3,10 +3,18 @@ import { supabase } from "../lib/supabase";
 import "./Landing.css";
 
 const TRUST_BADGES = [
-  { label: "Verified Inventory", sub: "100% Authentic" },
-  { label: "Global Network", sub: "Trusted Dealers" },
-  { label: "Secure Transactions", sub: "Protected Deals" },
-  { label: "Fast Worldwide Shipping", sub: "Insured Delivery" },
+  {
+    icon: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>,
+    label: "Verified Inventory", sub: "100% Authentic",
+  },
+  {
+    icon: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>,
+    label: "Global Network", sub: "Trusted Dealers",
+  },
+  {
+    icon: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>,
+    label: "Fast Worldwide Shipping", sub: "Insured Delivery",
+  },
 ];
 
 const SERVICES = [
@@ -72,24 +80,26 @@ export default function Landing() {
 
       {/* Hero */}
       <section className="bv-hero bv-divider">
-        <div className="bv-wrap bv-hero-inner">
+        <div className="bv-hero-inner">
           <div className="bv-hero-left">
-            <span className="bv-eyebrow">PRIVATE CATALOG · BY INVITATION</span>
-            <h1 className="bv-serif bv-h1">Rare pieces.<br />Private access.</h1>
+            <span className="bv-eyebrow">PRIVATE CATALOG · BY INVITATION<span className="bv-eyebrow-line" /></span>
+            <h1 className="bv-serif bv-h1">Rare pieces.<br />Private <em>access.</em></h1>
             <p className="bv-lead">
               Brandville Vault is our private catalog of authenticated watches, bags and jewelry.
               Access is reserved for verified collectors, dealers and partners.
             </p>
             <div className="bv-actions">
-              <a href="#access" className="bv-btn">Request catalog access</a>
+              <a href="#access" className="bv-btn">Request catalog access →</a>
               <a href="#about" className="bv-link">Learn about us →</a>
             </div>
             <div className="bv-badges">
               {TRUST_BADGES.map((b) => (
                 <div key={b.label} className="bv-badge">
-                  <span className="bv-badge-label">{b.label}</span>
-                  <span className="bv-badge-dot">·</span>
-                  <span className="bv-badge-sub">{b.sub}</span>
+                  <div className="bv-badge-icon">{b.icon}</div>
+                  <div className="bv-badge-text">
+                    <div className="bv-badge-label">{b.label}</div>
+                    <div className="bv-badge-sub">{b.sub}</div>
+                  </div>
                 </div>
               ))}
             </div>
