@@ -3,29 +3,17 @@ import { supabase } from "../lib/supabase";
 import "./Landing.css";
 
 const TRUST_BADGES = [
-  {
-    icon: <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>,
-    label: "Verified Inventory", sub: "100% Authentic",
-  },
-  {
-    icon: <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>,
-    label: "Global Network", sub: "Trusted Dealers",
-  },
-  {
-    icon: <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>,
-    label: "Secure Transactions", sub: "Protected Deals",
-  },
-  {
-    icon: <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>,
-    label: "Fast Worldwide Shipping", sub: "Insured Delivery",
-  },
+  { label: "Verified Inventory", sub: "100% Authentic" },
+  { label: "Global Network", sub: "Trusted Dealers" },
+  { label: "Secure Transactions", sub: "Protected Deals" },
+  { label: "Fast Worldwide Shipping", sub: "Insured Delivery" },
 ];
 
 const SERVICES = [
-  { n: "01", title: "Watches", text: "Pre-owned timepieces from the leading Swiss and independent houses, checked and documented." },
-  { n: "02", title: "Bags & jewelry", text: "Iconic handbags and fine jewelry, with condition and accessories stated clearly on every piece." },
-  { n: "03", title: "Sourcing on request", text: "Looking for a specific reference? Tell us. Our network finds it, often before it hits the market." },
-  { n: "04", title: "Consignment & trade", text: "Sell or consign through us, or join as a dealer partner with your own listings in the Vault." },
+  { title: "Watches", text: "Pre-owned timepieces from the leading Swiss and independent houses, checked and documented." },
+  { title: "Bags & jewelry", text: "Iconic handbags and fine jewelry, with condition and accessories stated clearly on every piece." },
+  { title: "Sourcing on request", text: "Looking for a specific reference? Tell us. Our network finds it, often before it hits the market." },
+  { title: "Consignment & trade", text: "Sell or consign through us, or join as a dealer partner with your own listings in the Vault." },
 ];
 
 const REGIONS = ["Europe", "Hong Kong", "USA"];
@@ -99,11 +87,9 @@ export default function Landing() {
             <div className="bv-badges">
               {TRUST_BADGES.map((b) => (
                 <div key={b.label} className="bv-badge">
-                  <div className="bv-badge-icon">{b.icon}</div>
-                  <div>
-                    <div className="bv-badge-label">{b.label}</div>
-                    <div className="bv-badge-sub">{b.sub}</div>
-                  </div>
+                  <span className="bv-badge-label">{b.label}</span>
+                  <span className="bv-badge-dot">·</span>
+                  <span className="bv-badge-sub">{b.sub}</span>
                 </div>
               ))}
             </div>
@@ -148,12 +134,11 @@ export default function Landing() {
             <span className="bv-eyebrow">WHAT WE DO</span>
             <h2 className="bv-serif bv-h2">From sourcing to delivery.</h2>
           </div>
-          <div className="bv-grid">
+          <div className="bv-services-list">
             {SERVICES.map((s) => (
-              <div key={s.n} className="bv-card">
-                <span className="bv-serif bv-num">{s.n}</span>
-                <h3>{s.title}</h3>
-                <p>{s.text}</p>
+              <div key={s.title} className="bv-service-row">
+                <h3 className="bv-serif bv-service-title">{s.title}</h3>
+                <p className="bv-service-body">{s.text}</p>
               </div>
             ))}
           </div>
